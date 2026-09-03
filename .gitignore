@@ -1,0 +1,187 @@
+# ============================================================
+# R1PROVRTeleop
+# ============================================================
+
+
+# ------------------------------------------------------------
+# User-local / reference directories
+# ------------------------------------------------------------
+
+# Local Orin backup
+/orin_backup_20260830_201158/
+
+# Local utility scripts not belonging to the released project
+/tools/
+
+# Official Galaxea R1 Pro reference package.
+# Keep locally for comparison/reference, but do not upload for now.
+/official_galaxea/
+
+
+# ------------------------------------------------------------
+# Local AI / editor metadata
+# ------------------------------------------------------------
+
+/.agents/
+/.codex/
+
+**/.agents/
+**/.codex/
+
+.vscode/
+.idea/
+
+
+# ------------------------------------------------------------
+# ROS / colcon generated output
+# ------------------------------------------------------------
+
+**/build/
+**/install/
+**/log/
+**/logs/
+
+
+# ------------------------------------------------------------
+# Runtime / generated cache
+# ------------------------------------------------------------
+
+**/cache/
+**/.cache/
+
+
+# ------------------------------------------------------------
+# Generated R1 Pro URDF
+# ------------------------------------------------------------
+
+# Generated from the committed R1 Pro Xacro by:
+#   scripts/generate_fixed_base_urdf.sh
+#
+# It contains machine-local absolute mesh paths and must be
+# regenerated after cloning/building on another machine.
+/fiveages_r1pro_legubiao_humble/config/fiveages_r1pro_fixed_base.urdf
+
+
+# ------------------------------------------------------------
+# Historical source snapshots
+# ------------------------------------------------------------
+
+# Historical upstream source snapshots are not runtime inputs.
+/fiveages_r1pro_legubiao_humble/upstream_snapshots/
+
+# Historical audit snapshots are not required for runtime.
+/fiveages_r1pro_legubiao_humble/audit_snapshot/
+
+
+# ------------------------------------------------------------
+# Python generated files
+# ------------------------------------------------------------
+
+**/__pycache__/
+*.py[cod]
+
+.pytest_cache/
+**/.pytest_cache/
+
+.coverage
+coverage.xml
+htmlcov/
+
+
+# ------------------------------------------------------------
+# Editor / OS temporary files
+# ------------------------------------------------------------
+
+.DS_Store
+Thumbs.db
+
+*.swp
+*.swo
+*~
+.~lock.*
+
+core
+core.*
+
+
+# ------------------------------------------------------------
+# Runtime recordings / experiment outputs
+# ------------------------------------------------------------
+
+*.bag
+*.db3
+*.mcap
+*.mp4
+
+*.log
+*.out
+
+
+# ------------------------------------------------------------
+# Local backup archives
+# ------------------------------------------------------------
+
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.zip
+
+
+# ------------------------------------------------------------
+# Local manual backups
+# ------------------------------------------------------------
+
+.gitignore.backup_*
+*.bak
+*.backup
+*.backup_*
+
+
+# ------------------------------------------------------------
+# Temporary patch / reject files
+# ------------------------------------------------------------
+
+*.orig
+*.rej
+
+
+# ------------------------------------------------------------
+# Local IDE/CMake scratch directories
+# ------------------------------------------------------------
+**/cmake-build-*/
+**/.cmake/
+CMakeCache.txt
+CMakeFiles/
+
+# OCS2 upstream documentation not required by R1 Pro runtime
+/fiveages_r1pro_legubiao_humble/vendor/ocs2_ros2/mpc/ocs2_sqp/ocs2_sqp/doc/
+
+# OCS2 offline SQP log-analysis helpers
+/fiveages_r1pro_legubiao_humble/vendor/ocs2_ros2/mpc/ocs2_sqp/ocs2_sqp/logging/
+# ------------------------------------------------------------
+# robot_common_launch resources not used by the current
+# R1 Pro fixed-base Isaac + OCS2 runtime
+# ------------------------------------------------------------
+
+/fiveages_r1pro_legubiao_humble/vendor/robot_descriptions/common/robot_common_launch/config/cartographer/
+/fiveages_r1pro_legubiao_humble/vendor/robot_descriptions/common/robot_common_launch/config/gazebo/
+/fiveages_r1pro_legubiao_humble/vendor/robot_descriptions/common/robot_common_launch/config/maps/
+/fiveages_r1pro_legubiao_humble/vendor/robot_descriptions/common/robot_common_launch/config/nav2/
+/fiveages_r1pro_legubiao_humble/vendor/robot_descriptions/common/robot_common_launch/config/rviz/
+/fiveages_r1pro_legubiao_humble/vendor/robot_descriptions/common/robot_common_launch/config/slam_toolbox/
+
+/fiveages_r1pro_legubiao_humble/vendor/robot_descriptions/common/robot_common_launch/launch/navigation/
+/fiveages_r1pro_legubiao_humble/vendor/robot_descriptions/common/robot_common_launch/launch/visualize/
+
+/fiveages_r1pro_legubiao_humble/vendor/robot_descriptions/common/robot_common_launch/worlds/
+
+# Vendored upstream development metadata
+/fiveages_r1pro_legubiao_humble/vendor/ocs2_ros2/.clang-tidy
+/fiveages_r1pro_legubiao_humble/vendor/ocs2_ros2/.gitmodules
+
+/fiveages_r1pro_legubiao_humble/vendor/arms_ros2_control/hardwares/topic_based_ros2_control/.clang-format
+/fiveages_r1pro_legubiao_humble/vendor/arms_ros2_control/hardwares/topic_based_ros2_control/.clang-tidy
+/fiveages_r1pro_legubiao_humble/vendor/arms_ros2_control/hardwares/topic_based_ros2_control/.pre-commit-config.yaml
+/fiveages_r1pro_legubiao_humble/vendor/arms_ros2_control/hardwares/topic_based_ros2_control/.prettierrc.cjs
+/fiveages_r1pro_legubiao_humble/vendor/arms_ros2_control/hardwares/topic_based_ros2_control/pyproject.toml

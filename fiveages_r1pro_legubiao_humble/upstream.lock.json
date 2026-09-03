@@ -1,0 +1,10 @@
+{
+  "fiveages_arms_ros2_control": "0415245300513d025b99dafacdd1d909458b5faa",
+  "fiveages_robot_descriptions": "e02a822755a2913680d4d76397d8dcd45a33337a",
+  "fiveages_robot_descriptions_common": "1583208ac094601f8c0228ddfe3ea5d30e4adaee",
+  "fiveages_robot_descriptions_common_original_submodule": "92fa1ebf7b7b6a36f8e277dda48706903e57101d",
+  "fiveages_robot_usds_snapshot": "28b0cbec2f6411ac1904661dbc11654190db7118",
+  "legubiao_ocs2_ros2": "75dab25a16c1f5bb747d1128c34d2a6e9614a975",
+  "ocs2_robotic_assets_submodule": "a9bed8e84585d032cb1ab6b89690c1d59ea22ed4",
+  "ocs2_plane_segmentation_submodule": "d9c46beab8f49b0ee387ba420bad62a40629456e"
+}
