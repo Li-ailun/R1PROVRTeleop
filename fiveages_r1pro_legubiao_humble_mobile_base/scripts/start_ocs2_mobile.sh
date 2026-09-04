@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+set -Ee -o pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck disable=SC1091
+source "$ROOT/config/experiment.env"
+
+# shellcheck disable=SC1091
+source /opt/ros/humble/setup.bash
+if [[ ! -f "$R1PRO_BASELINE_ROOT/ros_ws/install/setup.bash" ]]; then
+  echo "[ERROR] Missing validated 18D underlay: $R1PRO_BASELINE_ROOT/ros_ws/install/setup.bash" >&2
+  exit 1
+fi
+if [[ ! -f "$ROOT/ros_ws/install/setup.bash" ]]; then
+  echo "[ERROR] Mobile overlay is not built. Run: ./scripts/build_overlay.sh" >&2
+  exit 1
+fi
+# shellcheck disable=SC1090
+source "$R1PRO_BASELINE_ROOT/ros_ws/install/setup.bash"
+# shellcheck disable=SC1090
+source "$ROOT/ros_ws/install/setup.bash"
+
+export ROS_LOCALHOST_ONLY
+export ROS_DOMAIN_ID
+export ROS_LOG_DIR="$ROOT/logs/ros"
+mkdir -p "$ROS_LOG_DIR" "$ROOT/cache/locks" "$ROOT/cache/runtime"
+
+PACKAGE_PREFIX="$(ros2 pkg prefix ocs2_arm_controller)"
+EXPECTED_PREFIX="$ROOT/ros_ws/install/ocs2_arm_controller"
+if [[ "$PACKAGE_PREFIX" != "$EXPECTED_PREFIX" ]]; then
+  echo "[ERROR] Wrong ocs2_arm_controller overlay selected:" >&2
+  echo "        actual:   $PACKAGE_PREFIX" >&2
+  echo "        expected: $EXPECTED_PREFIX" >&2
+  exit 1
+fi
+
+exec 9>"$ROOT/cache/locks/ocs2_mobile.lock"
+if ! flock -n 9; then
+  echo "[ERROR] The 21D OCS2 mobile controller is already running." >&2
+  exit 1
+fi
+
+ROS_GRAPH_TIMEOUT="${R1PRO_ROS_GRAPH_TIMEOUT:-15}"
+
+# On a busy Isaac workstation the ROS 2 daemon can need several seconds to
+# answer even when DDS discovery is already complete.  Capture the response so
+# a slow CLI lookup is not misreported as a missing Isaac endpoint.
+ODOM_INFO="$(timeout "${ROS_GRAPH_TIMEOUT}s" ros2 topic info /r1pro/odom 2>&1 || true)"
+if ! grep -Eq 'Publisher count: [1-9]' <<<"$ODOM_INFO"; then
+  echo "[ERROR] /r1pro/odom has no publisher." >&2
+  echo "        Start ./scripts/start_isaac_mobile_base.sh in terminal 1 first." >&2
+  if [[ -n "$ODOM_INFO" ]]; then
+    echo "        ros2 topic info reported:" >&2
+    sed 's/^/          /' <<<"$ODOM_INFO" >&2
+  fi
+  exit 1
+fi
+CMD_VEL_INFO="$(timeout "${ROS_GRAPH_TIMEOUT}s" ros2 topic info /cmd_vel 2>&1 || true)"
+if ! grep -Eq 'Subscription count: [1-9]' <<<"$CMD_VEL_INFO"; then
+  echo "[ERROR] /cmd_vel has no Isaac subscriber." >&2
+  if [[ -n "$CMD_VEL_INFO" ]]; then
+    echo "        ros2 topic info reported:" >&2
+    sed 's/^/          /' <<<"$CMD_VEL_INFO" >&2
+  fi
+  exit 1
+fi
+
+RUNTIME_TASK="$ROOT/cache/runtime/omni_mobile_humble.info"
+RUNTIME_PROFILE="$ROOT/cache/runtime/robot.mobile.yaml"
+CPPAD_ROOT="$ROOT/cache/ocs2/galaxea_r1pro_omni"
+TARGET_BRIDGE="$ROOT/scripts/isaac_target_ros_bridge.py"
+mkdir -p "$CPPAD_ROOT"
+if [[ ! -x "$TARGET_BRIDGE" ]]; then
+  echo "[ERROR] Missing executable dual-sphere target bridge: $TARGET_BRIDGE" >&2
+  exit 1
+fi
+
+CPPAD_LIBRARIES=(
+  "$CPPAD_ROOT/dynamics_flow_map/cppad_generated/dynamics_flow_map_lib.so"
+  "$CPPAD_ROOT/dynamics_jump_map/cppad_generated/dynamics_jump_map_lib.so"
+  "$CPPAD_ROOT/dynamics_guard_surfaces/cppad_generated/dynamics_guard_surfaces_lib.so"
+)
+RECOMPILE=false
+for library in "${CPPAD_LIBRARIES[@]}"; do
+  if [[ ! -s "$library" ]]; then
+    RECOMPILE=true
+    break
+  fi
+done
+
+sed -E \
+  "s/^([[:space:]]*recompileLibraries[[:space:]]+)(true|false)/\\1$RECOMPILE/" \
+  "$ROOT/config/omni_mobile_humble.info" > "$RUNTIME_TASK"
+sed "s|__PROJECT_ROOT__|$ROOT|g" \
+  "$ROOT/config/robot.mobile.yaml" > "$RUNTIME_PROFILE"
+
+# Clear a potentially latched test command before controller_manager starts.
+timeout 2s ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist \
+  '{linear: {x: 0.0, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}' \
+  >/dev/null 2>&1 || true
+
+echo "[INFO] Overlay:       $PACKAGE_PREFIX"
+echo "[INFO] OCS2 model:    21D = base(x,y,yaw) + torso(4) + arms(14)"
+echo "[INFO] Base feedback: /r1pro/odom"
+echo "[INFO] Base command:  OCS2 -> /cmd_vel -> Isaac (direct)"
+echo "[INFO] EE targets:    Isaac dual spheres -> direct bridge -> OCS2"
+if [[ "$RECOMPILE" == true ]]; then
+  echo "[INFO] First mobile launch: compiling the independent 21D CppAD cache."
+else
+  echo "[INFO] Reusing the independent 21D CppAD cache."
+fi
+echo "[INFO] The launcher will enter OCS2 and enable both spheres automatically."
+
+python3 "$TARGET_BRIDGE" &
+TARGET_BRIDGE_PID=$!
+LAUNCH_PID=""
+CLEANED_UP=false
+cleanup() {
+  if [[ "$CLEANED_UP" == true ]]; then
+    return
+  fi
+  CLEANED_UP=true
+  if [[ -n "$LAUNCH_PID" ]]; then
+    kill -INT -- "-$LAUNCH_PID" 2>/dev/null || true
+  fi
+  kill -INT "$TARGET_BRIDGE_PID" 2>/dev/null || true
+  if [[ -n "$LAUNCH_PID" ]]; then
+    wait "$LAUNCH_PID" 2>/dev/null || true
+    kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
+  fi
+  wait "$TARGET_BRIDGE_PID" 2>/dev/null || true
+  timeout 1s ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist \
+    '{linear: {x: 0.0, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}' \
+    >/dev/null 2>&1 || true
+}
+trap cleanup EXIT INT TERM
+sleep 0.3
+if ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null; then
+  wait "$TARGET_BRIDGE_PID" || true
+  echo "[ERROR] Dual-sphere target bridge failed during startup." >&2
+  exit 1
+fi
+
+setsid ros2 launch ocs2_arm_controller split_body.launch.py \
+  robot:=galaxea_r1pro \
+  hardware:=isaac \
+  launch_mode:=control_only \
+  enable_body:=false \
+  enable_gripper:=false \
+  enable_arms_target_manager:=false \
+  robot_profile:="$RUNTIME_PROFILE" &
+LAUNCH_PID=$!
+
+if [[ "$RECOMPILE" == true ]]; then
+  DEFAULT_CONTROLLER_START_TIMEOUT=600
+else
+  DEFAULT_CONTROLLER_START_TIMEOUT=90
+fi
+CONTROLLER_START_TIMEOUT="${R1PRO_CONTROLLER_START_TIMEOUT:-$DEFAULT_CONTROLLER_START_TIMEOUT}"
+if [[ ! "$CONTROLLER_START_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+  echo "[ERROR] R1PRO_CONTROLLER_START_TIMEOUT must be a positive integer." >&2
+  exit 1
+fi
+
+echo "[INFO] Waiting up to ${CONTROLLER_START_TIMEOUT}s for ocs2_arm_controller to become active"
+CONTROLLER_DEADLINE=$((SECONDS + CONTROLLER_START_TIMEOUT))
+CONTROLLER_ACTIVE=false
+while (( SECONDS < CONTROLLER_DEADLINE )); do
+  if ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null; then
+    echo "[ERROR] Dual-sphere target bridge exited during controller startup." >&2
+    exit 1
+  fi
+  if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+    wait "$LAUNCH_PID" || true
+    echo "[ERROR] OCS2 launch exited before its controller became active." >&2
+    exit 1
+  fi
+
+  CONTROLLERS="$(timeout 5s ros2 control list_controllers 2>/dev/null || true)"
+  # ros2controlcli decorates controller names/states with ANSI colors. Strip
+  # those bytes before matching, just like the HOLD verification gate does.
+  CONTROLLERS="$(sed $'s/\033\\[[0-9;]*m//g' <<<"$CONTROLLERS")"
+  if awk '$1 == "ocs2_arm_controller" && $NF == "active" { found=1 } END { exit !found }' \
+      <<<"$CONTROLLERS"; then
+    CONTROLLER_ACTIVE=true
+    break
+  fi
+  sleep 1
+done
+
+if [[ "$CONTROLLER_ACTIVE" != true ]]; then
+  echo "[ERROR] ocs2_arm_controller did not become active within ${CONTROLLER_START_TIMEOUT}s." >&2
+  echo "[SAFETY] Stopping the incomplete OCS2 stack and forcing /cmd_vel to zero." >&2
+  exit 1
+fi
+echo "[PASS] ocs2_arm_controller is active; OCS2 launcher startup complete"
+
+echo "[INFO] Entering fsm_state=3; dual-sphere targets are already relayed directly"
+python3 "$ROOT/scripts/arm_ocs2_spheres.py" --direct
+echo "[PASS] OCS2 is active; drag either Isaac sphere now"
+
+set +e
+wait -n "$TARGET_BRIDGE_PID" "$LAUNCH_PID"
+STATUS=$?
+set -e
+if ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null && kill -0 "$LAUNCH_PID" 2>/dev/null; then
+  echo "[ERROR] Dual-sphere target bridge exited; stopping OCS2." >&2
+  exit 1
+fi
+exit "$STATUS"

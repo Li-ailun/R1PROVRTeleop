@@ -185,3 +185,30 @@ CMakeFiles/
 /fiveages_r1pro_legubiao_humble/vendor/arms_ros2_control/hardwares/topic_based_ros2_control/.pre-commit-config.yaml
 /fiveages_r1pro_legubiao_humble/vendor/arms_ros2_control/hardwares/topic_based_ros2_control/.prettierrc.cjs
 /fiveages_r1pro_legubiao_humble/vendor/arms_ros2_control/hardwares/topic_based_ros2_control/pyproject.toml
+
+# ============================================================
+# R1 Pro fixed/mobile local build and runtime products
+# ============================================================
+
+# ROS / colcon build products
+**/ros_ws/build/
+**/ros_ws/install/
+**/ros_ws/log/
+**/build/
+**/install/
+**/log/
+
+# Runtime-generated products
+**/cache/
+**/logs/
+
+# Python generated files
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Editor / OS
+**/.vscode/
+**/.idea/
+.DS_Store
