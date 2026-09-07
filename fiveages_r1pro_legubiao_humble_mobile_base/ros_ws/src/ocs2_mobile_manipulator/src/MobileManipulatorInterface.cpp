@@ -57,6 +57,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ocs2_mobile_manipulator/constraint/MobileManipulatorSelfCollisionConstraint.h"
 #include "ocs2_mobile_manipulator/constraint/EnvironmentCollisionConstraint.h"
 #include "ocs2_mobile_manipulator/cost/QuadraticInputCost.h"
+#include "ocs2_mobile_manipulator/cost/WaistReferenceCost.h"
 #include "ocs2_mobile_manipulator/dynamics/DefaultManipulatorDynamics.h"
 #include "ocs2_mobile_manipulator/dynamics/FloatingArmManipulatorDynamics.h"
 #include "ocs2_mobile_manipulator/dynamics/FullyActuatedFloatingArmManipulatorDynamics.h"
@@ -211,6 +212,23 @@ namespace ocs2::mobile_manipulator
         }
         problem_.costPtr->add("inputCost", std::move(quadraticInputCost));
 
+        bool activateWaistReference = false;
+        loadData::loadPtreeValue(pt, activateWaistReference, "waistReference.activate", false);
+        if (activateWaistReference)
+        {
+            if (baseStateDim + 3 > manipulatorModelInfo_.stateDim)
+            {
+                throw std::runtime_error("Waist reference requires the first three upper-body states");
+            }
+            Eigen::Vector3d weights = Eigen::Vector3d::Ones();
+            loadData::loadEigenMatrix(taskFile, "waistReference.weights", weights);
+            waistReferencePtr_ = std::make_shared<WaistReference>();
+            problem_.stateCostPtr->add(
+                "waistReference",
+                std::make_unique<WaistReferenceCost>(baseStateDim, weights, waistReferencePtr_));
+            std::cerr << "waistReference.weights: " << weights.transpose() << '\n';
+        }
+
         // Constraints
         // joint limits constraint
         problem_.softConstraintPtr->add("jointLimits",
@@ -321,6 +339,20 @@ namespace ocs2::mobile_manipulator
             throw std::runtime_error("Posture cost is not initialized");
         }
         quadraticInputCostPtr_->setNominalState(state);
+    }
+
+    void MobileManipulatorInterface::setWaistReference(const Eigen::Vector3d& q)
+    {
+        if (!waistReferencePtr_)
+        {
+            throw std::runtime_error("waistReference is not activated in task.info");
+        }
+        waistReferencePtr_->set(q);
+    }
+
+    void MobileManipulatorInterface::clearWaistReference()
+    {
+        if (waistReferencePtr_) waistReferencePtr_->clear();
     }
 
 

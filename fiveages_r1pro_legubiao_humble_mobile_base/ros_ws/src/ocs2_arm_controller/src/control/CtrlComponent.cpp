@@ -123,6 +123,57 @@ namespace ocs2::mobile_manipulator
                     base_odom_topic_.c_str(), base_cmd_vel_topic_.c_str());
     }
 
+    void CtrlComponent::handleWaistReference(
+        const std_msgs::msg::Float64MultiArray::SharedPtr& msg)
+    {
+        if (!msg || msg->data.size() != 3)
+        {
+            RCLCPP_WARN(node_->get_logger(),
+                        "Waist reference rejected: expected [x, z, phi] (3 values)");
+            return;
+        }
+        const Eigen::Vector3d requested(msg->data[0], msg->data[1], msg->data[2]);
+        if (!requested.allFinite())
+        {
+            RCLCPP_WARN(node_->get_logger(), "Waist reference rejected: non-finite value");
+            return;
+        }
+
+        Eigen::Vector3d current;
+        for (size_t i = 0; i < 3; ++i)
+        {
+            current(static_cast<Eigen::Index>(i)) =
+                measured_waist_q_[i].load(std::memory_order_relaxed);
+        }
+        Eigen::Vector3d current_pose;
+        if (!waist_planner_.calculateThreeJointEndpointXzPhi(current, current_pose))
+        {
+            RCLCPP_ERROR(node_->get_logger(), "FiveAges waist FK failed");
+            return;
+        }
+
+        // This is the original FiveAges planning path. A zero-duration plan
+        // yields its clipped endpoint while retaining branch/limit semantics.
+        if (!waist_planner_.initTargetLiftingLength(current, requested - current_pose, 0.0, 0.01))
+        {
+            RCLCPP_WARN(node_->get_logger(), "FiveAges waist planner rejected target");
+            return;
+        }
+        std::vector<double> planned;
+        if (!waist_planner_.calNextPoint(planned) || planned.size() != 3)
+        {
+            RCLCPP_WARN(node_->get_logger(), "FiveAges waist planner produced no endpoint");
+            return;
+        }
+        const Eigen::Vector3d q_ref(planned[0], planned[1], planned[2]);
+        interface_->setWaistReference(q_ref);
+        const auto accepted = waist_planner_.getPlannedTargetPose();
+        RCLCPP_INFO(node_->get_logger(),
+                    "Waist ref x/z/phi requested=[%.3f %.3f %.3f], accepted=[%.3f %.3f %.3f], q=[%.3f %.3f %.3f]",
+                    requested.x(), requested.y(), requested.z(), accepted.x(), accepted.y(), accepted.z(),
+                    q_ref.x(), q_ref.y(), q_ref.z());
+    }
+
     void CtrlComponent::baseOdomCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
     {
         const auto& p = msg->pose.pose.position;
@@ -246,6 +297,10 @@ namespace ocs2::mobile_manipulator
         {
             double value = ctrl_interfaces_.joint_position_state_interface_[i].get().get_value();
             observation_.state[static_cast<Eigen::Index>(base_state_dim_ + i)] = value;
+            if (i < 3)
+            {
+                measured_waist_q_[i].store(value, std::memory_order_relaxed);
+            }
         }
         observation_.input = vector_t::Zero(interface_->getManipulatorModelInfo().inputDim);
 

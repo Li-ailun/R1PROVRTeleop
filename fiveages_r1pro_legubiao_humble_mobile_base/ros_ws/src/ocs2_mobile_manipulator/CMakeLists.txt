@@ -24,6 +24,7 @@ add_library(${PROJECT_NAME}
         src/FactoryFunctions.cpp
         src/MobileManipulatorPreComputation.cpp
         src/MobileManipulatorPinocchioMapping.cpp
+        src/cost/WaistReferenceCost.cpp
         src/constraint/EndEffectorConstraint.cpp
         src/constraint/BodyRelativeConstraint.cpp
         src/constraint/EnvironmentCollisionConstraint.cpp
@@ -97,4 +98,3 @@ if(BUILD_TESTING)
 endif()
 
 ament_package()
-

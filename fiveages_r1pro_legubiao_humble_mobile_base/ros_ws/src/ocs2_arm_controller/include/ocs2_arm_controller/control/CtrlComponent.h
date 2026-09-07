@@ -33,9 +33,11 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
 #include <std_msgs/msg/int32.hpp>
+#include <std_msgs/msg/float64_multi_array.hpp>
 
 #include <arms_controller_common/CtrlInterfaces.h>
 #include <arms_controller_common/utils/TrajectoryRecorder.h>
+#include <arms_controller_common/utils/WaistLiftingPlaner.h>
 #include <pinocchio/multibody/data.hpp>
 
 namespace ocs2::mobile_manipulator
@@ -157,6 +159,43 @@ namespace ocs2::mobile_manipulator
                     throw std::runtime_error("base_odom_timeout must be finite and positive");
                 }
                 setupMobileBaseIo();
+            }
+
+            waist_reference_enabled_ = auto_declare("waist_reference_enabled", false);
+            if (waist_reference_enabled_)
+            {
+                const double l1 = auto_declare("waist_l1", 0.322);
+                const double l2 = auto_declare("waist_l2", 0.355);
+                const auto direction = auto_declare(
+                    "waist_rotation_direction", std::vector<double>{1.0, 1.0, 1.0});
+                const auto offset = auto_declare(
+                    "waist_angle_offset", std::vector<double>{0.0, 0.0, 0.0});
+                if (direction.size() != 3 || offset.size() != 3 || joint_names_.size() < 3)
+                {
+                    throw std::runtime_error("Three-joint waist configuration must contain exactly 3 values");
+                }
+                waist_planner_.setBodyJointThreeJointType(true);
+                waist_planner_.setThreeJointParameter(
+                    l1, l2,
+                    Eigen::Map<const Eigen::Vector3d>(direction.data()),
+                    Eigen::Map<const Eigen::Vector3d>(offset.data()));
+                const auto& model = interface_->getPinocchioInterface().getModel();
+                const Eigen::Index arm_start = model.nq - static_cast<Eigen::Index>(model_info.armDim);
+                waist_planner_.setThreeJointLimit(
+                    model.lowerPositionLimit.segment<3>(arm_start),
+                    model.upperPositionLimit.segment<3>(arm_start));
+                waist_reference_topic_ = auto_declare(
+                    "waist_reference_topic", std::string("/ocs2_arm_controller/waist_reference"));
+                waist_reference_subscription_ =
+                    node_->create_subscription<std_msgs::msg::Float64MultiArray>(
+                        waist_reference_topic_, 10,
+                        [this](const std_msgs::msg::Float64MultiArray::SharedPtr msg)
+                        {
+                            handleWaistReference(msg);
+                        });
+                RCLCPP_INFO(node_->get_logger(),
+                            "FiveAges waist reference enabled: topic='%s', l1=%.3f, l2=%.3f",
+                            waist_reference_topic_.c_str(), l1, l2);
             }
 
             setupPublisher();
@@ -311,6 +350,7 @@ namespace ocs2::mobile_manipulator
         void setupMobileBaseIo();
         void baseOdomCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
         void publishBaseCommand(const vector_t& input) const;
+        void handleWaistReference(const std_msgs::msg::Float64MultiArray::SharedPtr& msg);
 
         /** Requires launch-injected xacro planning URDF (planning_urdf_path). */
         std::string resolvePlanningUrdfPath() const;
@@ -385,6 +425,11 @@ namespace ocs2::mobile_manipulator
         std::atomic<double> base_yaw_{0.0};
         std::atomic<int64_t> base_odom_arrival_ns_{0};
         std::atomic_bool base_odom_received_{false};
+        bool waist_reference_enabled_{false};
+        std::string waist_reference_topic_;
+        arms_controller_common::WaistLiftingPlaner waist_planner_;
+        rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr waist_reference_subscription_;
+        std::array<std::atomic<double>, 3> measured_waist_q_{{0.0, 0.0, 0.0}};
         std::string traj_record_dir_{"/tmp/traj_record"};
         rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
         rcl_interfaces::msg::SetParametersResult on_parameter_change(

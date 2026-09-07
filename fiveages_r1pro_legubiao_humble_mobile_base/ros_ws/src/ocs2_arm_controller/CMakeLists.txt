@@ -23,6 +23,7 @@ set(CONTROLLER_INCLUDE_DEPENDS
         ament_index_cpp
         geometry_msgs
         nav_msgs
+        std_msgs
         ocs2_mobile_manipulator
         ocs2_controller_common
         arms_controller_common
@@ -60,6 +61,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
         ament_index_cpp::ament_index_cpp
         ${geometry_msgs_TARGETS}
         ${nav_msgs_TARGETS}
+        ${std_msgs_TARGETS}
         ${ocs2_mobile_manipulator_TARGETS}
         ${ocs2_controller_common_TARGETS}
         ${arms_controller_common_TARGETS}

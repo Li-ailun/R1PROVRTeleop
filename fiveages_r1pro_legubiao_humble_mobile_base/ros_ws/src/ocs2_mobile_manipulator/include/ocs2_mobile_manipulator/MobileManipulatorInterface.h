@@ -47,6 +47,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 namespace ocs2::mobile_manipulator
 {
     class QuadraticInputCost;
+    struct WaistReference;
 
     /**
      * Optional in-memory overrides for model frames after reading task.info.
@@ -85,6 +86,8 @@ namespace ocs2::mobile_manipulator
         const vector_t& getInitialState() { return initialState_; }
         /** Update the upper-body posture reference before starting a new MPC session. */
         void setPostureNominalState(const vector_t& state);
+        void setWaistReference(const Eigen::Vector3d& q);
+        void clearWaistReference();
 
         ddp::Settings& ddpSettings() { return ddpSettings_; }
 
@@ -218,5 +221,6 @@ namespace ocs2::mobile_manipulator
 
         vector_t initialState_;
         QuadraticInputCost* quadraticInputCostPtr_ = nullptr;
+        std::shared_ptr<WaistReference> waistReferencePtr_;
     };
 }
