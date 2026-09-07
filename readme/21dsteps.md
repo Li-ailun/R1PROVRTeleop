@@ -1,21 +1,14 @@
-终端 1：启动 Isaac
+终端 1：启动 Isaac Sim
 cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_base
-
 ./scripts/start_isaac_mobile_base.sh
-等待机器人、地面和左右目标球加载完成。
 终端 2：启动 21D OCS2
 cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_base
-
 ./scripts/start_ocs2_mobile.sh
-当前脚本会自动：
-启动双球桥
-→ 启动 21D 控制器
-→ 等待 controller active
-→ 切换到 FSM=3
-→ 开放双球控制
-看到下面信息后即可操作：
-[PASS] OCS2 is active; drag either Isaac sphere now
-终端 3：监视参与度
+终端 3：发送已验证的腰部参考
+cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_base
+./scripts/send_waist_reference.sh 0.10 0.65 0.00
+
+终端 4：监视参与度
 cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_base
 
 ./scripts/monitor_21d_sphere_test.sh
