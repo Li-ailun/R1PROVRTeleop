@@ -1,91 +1,33 @@
-18D 基准使用旧目录，不包含底盘联合解算。
-
 终端 1：启动 Isaac
-
-```bash
 cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble
 
-./scripts/start_isaac_r1pro.sh
-```
-
-等待机器人、地面和左右目标球显示。
-
+./scripts/start_isaac_fixed_base.sh
+等待机器人、地面和两个目标球加载完成。
+目标球位置：
+/World/OCS2Targets/LeftTarget
+/World/OCS2Targets/RightTarget
 终端 2：启动 18D OCS2
-
-```bash
 cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble
 
-./scripts/start_ocs2_isaac.sh
-```
+./scripts/start_ocs2_fixed_base.sh
+脚本会自动执行：
+启动双球 ROS bridge
+→ 启动 18D OCS2 controller
+→ 等待 controller active
+→ 切换 FSM=3
+→ 开放双球控制
+看到下面信息即可操作：
+[PASS] fsm_state=3; fixed-base dual-sphere control is active
+[PASS] OCS2 is active; drag either Isaac sphere now
+第一次如果没有 CppAD 缓存，启动时间会明显更长，脚本最长等待 600 秒；后续启动默认等待 90 秒。
+终端 3：监视 18D 参与度
+cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble
 
-终端 3：切换到 OCS2 模式
-
-```bash
-source /opt/ros/humble/setup.bash
-source /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble/ros_ws/install/setup.bash
-
-export ROS_LOCALHOST_ONLY=1
-export ROS_DOMAIN_ID=87
-
-ros2 topic pub --rate 10 --times 10 \
-/fsm_command std_msgs/msg/Int32 "{data: 3}"
-```
-
-确认状态：
-
-```bash
-ros2 topic echo --once /fsm_state
-```
-
-应看到：
-
-```text
-data: 3
-```
-
-随后在 Isaac 中操作：
-
-```text
-选择 LeftTarget 或 RightTarget
-W：移动末端目标
-E：旋转末端目标
-F：聚焦目标球
-```
-
-第一次建议只移动约 1 cm。
-
-检查末端位姿：
-
-```bash
-ros2 topic echo --once /left_current_pose
-ros2 topic echo --once /right_current_pose
-```
-
-检查 18D 命令：
-
-```bash
-ros2 topic echo --once /isaac/joint_command
-```
-
-其中应包含：
-
-```text
-torso_joint1..4
-left_joint1..7
-right_joint1..7
-```
-
-回到 HOLD：
-
-```bash
-ros2 topic pub --rate 10 --times 10 \
-/fsm_command std_msgs/msg/Int32 "{data: 2}"
-```
-
-18D 基准只联合解算：
-
-```text
-腰部 4D + 双臂 14D
-```
-
-底盘不会参与 OCS2 解算。
+./scripts/monitor_18d_sphere_test.sh
+它会每秒输出：
+torso_joint1~4 相对启动时的变化
+left_joint1~7 相对变化
+right_joint1~7 相对变化
+左右末端位置误差
+左右末端姿态误差
+18D 是 fixed-base，因此监视器不显示底盘状态。

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -eo pipefail
+set -Ee -o pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -60,20 +60,68 @@ if ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null; then
   echo "[ERROR] Isaac target ROS bridge failed during startup." >&2
   exit 1
 fi
-echo "[INFO] Isaac target ROS bridge is running (pid=$TARGET_BRIDGE_PID)"
-echo "[INFO] After controllers become active, enter OCS2 with:"
-echo "[INFO]   ros2 topic pub --once /fsm_command std_msgs/msg/Int32 '{data: 3}'"
+echo "[INFO] Isaac dual-sphere ROS bridge is running (pid=$TARGET_BRIDGE_PID)"
+LAUNCH_PID=""
 cleanup() {
-  kill "$TARGET_BRIDGE_PID" 2>/dev/null || true
-  wait "$TARGET_BRIDGE_PID" 2>/dev/null || true
+    if [[ -n "$LAUNCH_PID" ]]; then
+      kill -INT -- "-$LAUNCH_PID" 2>/dev/null || true
+    fi
+    kill "$TARGET_BRIDGE_PID" 2>/dev/null || true
+    if [[ -n "$LAUNCH_PID" ]]; then
+      wait "$LAUNCH_PID" 2>/dev/null || true
+      kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
+    fi
+    wait "$TARGET_BRIDGE_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
-ros2 launch ocs2_arm_controller split_body.launch.py \
+setsid ros2 launch ocs2_arm_controller split_body.launch.py \
   robot:=galaxea_r1pro \
   hardware:=isaac \
   launch_mode:=control_only \
   enable_body:=false \
   enable_gripper:=false \
-  enable_arms_target_manager:=true \
-  robot_profile:="$RUNTIME_PROFILE"
+  enable_arms_target_manager:=false \
+  robot_profile:="$RUNTIME_PROFILE" &
+LAUNCH_PID=$!
+
+if [[ "$RECOMPILE" == true ]]; then
+  DEFAULT_CONTROLLER_START_TIMEOUT=600
+else
+  DEFAULT_CONTROLLER_START_TIMEOUT=90
+fi
+CONTROLLER_START_TIMEOUT="${R1PRO_CONTROLLER_START_TIMEOUT:-$DEFAULT_CONTROLLER_START_TIMEOUT}"
+echo "[INFO] Waiting up to ${CONTROLLER_START_TIMEOUT}s for ocs2_arm_controller to become active"
+CONTROLLER_DEADLINE=$((SECONDS + CONTROLLER_START_TIMEOUT))
+CONTROLLER_ACTIVE=false
+while (( SECONDS < CONTROLLER_DEADLINE )); do
+  if ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null; then
+    echo "[ERROR] Dual-sphere bridge exited during controller startup." >&2
+    exit 1
+  fi
+  if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+    echo "[ERROR] OCS2 launch exited before its controller became active." >&2
+    exit 1
+  fi
+  CONTROLLERS="$(timeout 5s ros2 control list_controllers 2>/dev/null || true)"
+  CONTROLLERS="$(sed $'s/\033\\[[0-9;]*m//g' <<<"$CONTROLLERS")"
+  if awk '$1 == "ocs2_arm_controller" && $NF == "active" { found=1 } END { exit !found }' \
+      <<<"$CONTROLLERS"; then
+    CONTROLLER_ACTIVE=true
+    break
+  fi
+  sleep 1
+done
+if [[ "$CONTROLLER_ACTIVE" != true ]]; then
+  echo "[ERROR] ocs2_arm_controller did not become active in time." >&2
+  exit 1
+fi
+
+python3 "$ROOT/scripts/enter_ocs2_sphere_mode.py"
+echo "[PASS] OCS2 is active; drag either Isaac sphere now"
+
+set +e
+wait -n "$TARGET_BRIDGE_PID" "$LAUNCH_PID"
+STATUS=$?
+set -e
+exit "$STATUS"

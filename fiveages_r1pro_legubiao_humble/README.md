@@ -101,3 +101,30 @@ F  将视图聚焦到已选目标
 Humble 桥，再发布到 `/left_target/stamped` 或 `/right_target/stamped`。Isaac
 每帧处理的 UDP 数量有上限，ROS 回传位姿也经过限频，避免网络回调占满 Kit UI
 线程。
+# Fixed-base 18D dual-sphere run
+
+The fixed-base experiment now uses the same two-command workflow and 6D Isaac
+target gizmos as the 21D mobile experiment. The targets are session-only edits:
+select `LeftTarget` or `RightTarget`, use `W` to translate, `E` to rotate and
+`F` to focus.
+
+Terminal 1:
+
+```bash
+cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble
+./scripts/start_isaac_fixed_base.sh
+```
+
+Terminal 2 (starts the bridge/controller, waits for active, and enters FSM 3):
+
+```bash
+cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble
+./scripts/start_ocs2_fixed_base.sh
+```
+
+Optional terminal 3:
+
+```bash
+cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble
+./scripts/monitor_18d_sphere_test.sh
+```

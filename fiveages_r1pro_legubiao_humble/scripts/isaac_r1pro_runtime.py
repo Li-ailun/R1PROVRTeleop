@@ -84,6 +84,9 @@ class EndEffectorTargetGizmos:
         self.socket.bind(("127.0.0.1", TARGET_PORT))
         self.socket.setblocking(False)
         self.bridge_address = ("127.0.0.1", BRIDGE_PORT)
+        # Keep all interactive targets in the session layer.  Viewport W/E
+        # edits therefore remain temporary and never modify the FiveAges USD.
+        self.stage.SetEditTarget(self.stage.GetSessionLayer())
         UsdGeom.Xform.Define(self.stage, "/World/OCS2Targets")
         for side, pose in self.current.items():
             self._create_target(side, pose)
@@ -146,23 +149,35 @@ class EndEffectorTargetGizmos:
 
     def _create_orientation_axes(self, target_path):
         """Add local RGB axes so target orientation is visible in the viewport."""
-        axis_length = 0.12
-        axis_width = 0.009
+        axis_length = 0.14
+        tip_height = 0.035
         axes = (
-            ("X", Gf.Vec3f(axis_length, 0.0, 0.0), Gf.Vec3f(1.0, 0.05, 0.05)),
-            ("Y", Gf.Vec3f(0.0, axis_length, 0.0), Gf.Vec3f(0.05, 1.0, 0.05)),
-            ("Z", Gf.Vec3f(0.0, 0.0, axis_length), Gf.Vec3f(0.05, 0.25, 1.0)),
+            ("X", Gf.Vec3d(axis_length / 2.0, 0.0, 0.0), Gf.Vec3f(0.0, 90.0, 0.0),
+             Gf.Vec3d(axis_length + tip_height / 2.0, 0.0, 0.0), Gf.Vec3f(1.0, 0.05, 0.05)),
+            ("Y", Gf.Vec3d(0.0, axis_length / 2.0, 0.0), Gf.Vec3f(-90.0, 0.0, 0.0),
+             Gf.Vec3d(0.0, axis_length + tip_height / 2.0, 0.0), Gf.Vec3f(0.05, 1.0, 0.05)),
+            ("Z", Gf.Vec3d(0.0, 0.0, axis_length / 2.0), Gf.Vec3f(0.0, 0.0, 0.0),
+             Gf.Vec3d(0.0, 0.0, axis_length + tip_height / 2.0), Gf.Vec3f(0.05, 0.25, 1.0)),
         )
-        for name, endpoint, color in axes:
-            curve = UsdGeom.BasisCurves.Define(
-                self.stage, f"{target_path}/Axis{name}"
-            )
-            curve.CreateTypeAttr(UsdGeom.Tokens.linear)
-            curve.CreateCurveVertexCountsAttr([2])
-            curve.CreatePointsAttr([Gf.Vec3f(0.0), endpoint])
-            curve.CreateWidthsAttr([axis_width])
-            curve.SetWidthsInterpolation(UsdGeom.Tokens.constant)
-            curve.CreateDisplayColorAttr([color])
+        for name, shaft_position, rotation, tip_position, color in axes:
+            axis_path = f"{target_path}/Axis{name}"
+            UsdGeom.Xform.Define(self.stage, axis_path)
+
+            shaft = UsdGeom.Cylinder.Define(self.stage, f"{axis_path}/Shaft")
+            shaft.CreateAxisAttr(UsdGeom.Tokens.z)
+            shaft.CreateRadiusAttr(0.006)
+            shaft.CreateHeightAttr(axis_length)
+            shaft.CreateDisplayColorAttr([color])
+            shaft.AddTranslateOp().Set(shaft_position)
+            shaft.AddRotateXYZOp().Set(rotation)
+
+            tip = UsdGeom.Cone.Define(self.stage, f"{axis_path}/Tip")
+            tip.CreateAxisAttr(UsdGeom.Tokens.z)
+            tip.CreateRadiusAttr(0.016)
+            tip.CreateHeightAttr(tip_height)
+            tip.CreateDisplayColorAttr([color])
+            tip.AddTranslateOp().Set(tip_position)
+            tip.AddRotateXYZOp().Set(rotation)
 
     def _create_target(self, side, pose):
         target_path = f"/World/OCS2Targets/{side.capitalize()}Target"
