@@ -4,9 +4,15 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck disable=SC1091
 source "$ROOT/config/experiment.env"
+
+# ROS 2 setup scripts may reference unset variables.
+# Temporarily disable nounset while sourcing ROS environments.
+set +u
 source /opt/ros/humble/setup.bash
 source "$R1PRO_BASELINE_ROOT/ros_ws/install/setup.bash"
 source "$ROOT/ros_ws/install/setup.bash"
+set -u
+
 export ROS_LOCALHOST_ONLY ROS_DOMAIN_ID
 
 if [[ $# -ne 3 ]]; then
