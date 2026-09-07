@@ -212,3 +212,6 @@ CMakeFiles/
 **/.vscode/
 **/.idea/
 .DS_Store
+
+# Local machine environment snapshots
+/environment_snapshot_*.txt

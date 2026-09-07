@@ -1,0 +1,57 @@
+# R1PROVRTeleop validated environment summary
+# Generated from the successful machine snapshot on 2026-09-07.
+
+OS:
+Ubuntu 22.04.5 LTS (Jammy), x86_64
+
+ROS:
+ROS 2 Humble
+ros-humble-desktop=0.10.0
+ros-humble-controller-manager=2.54.0
+ros-humble-ros2-control=2.54.0
+ros-humble-ros2-controllers=2.53.3
+ros-humble-fastrtps=2.6.11
+ros-humble-rmw-fastrtps-cpp=6.2.10
+ros-humble-pinocchio=4.0.0
+ros-humble-xacro=2.1.1
+ros-humble-robot-state-publisher=3.0.3
+
+Runtime DDS:
+ROS_DOMAIN_ID=87
+ROS_LOCALHOST_ONLY=1
+RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+
+ROS Python:
+/usr/bin/python3
+Python 3.10.12
+
+Isaac:
+Isaac Sim 5.1.0.0
+Python 3.11.15
+IsaacLab 0.54.4
+NumPy 1.26.0
+PyTorch 2.7.0+cu128
+TorchVision 0.22.0+cu128
+cuda-toolkit 13.0.2
+
+Compiler:
+GCC/G++ 11.4.0
+CMake 3.22.1
+GNU Make 4.3
+
+System libraries:
+Eigen 3.4.0
+Boost 1.74
+Assimp 5.2.2
+OctoMap 1.9.7
+
+Validated GPU:
+NVIDIA GeForce RTX 3090, 24 GiB
+NVIDIA driver 580.173.02
+
+Important:
+- RTX 3090 / i9-14900K are validated hardware, not hard minimum requirements.
+- System /usr/local/cuda points to CUDA 13.1, but nvcc was not in PATH.
+- Isaac environment itself contains cuda-toolkit 13.0.2 and torch cu128.
+- Do not mix ROS Python 3.10 with Isaac Python 3.11.
+- Build the fixed-base underlay before the 21D mobile overlay.
