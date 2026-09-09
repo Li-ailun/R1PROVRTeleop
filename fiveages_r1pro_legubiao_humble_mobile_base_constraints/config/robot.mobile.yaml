@@ -1,0 +1,43 @@
+control:
+  patch:
+    ocs2_arm_controller:
+      ros__parameters:
+        update_rate: 100
+        mpc_frequency: 40
+        robot_name: galaxea_r1pro
+        info_file_name: omni_mobile
+        # start_ocs2_isaac.sh expands this token into a runtime-only profile.
+        task_file_path: __PROJECT_ROOT__/cache/runtime/omni_mobile_humble.info
+        ocs2_library_folder: __PROJECT_ROOT__/cache/ocs2/galaxea_r1pro_omni
+        base_odom_topic: /r1pro/odom
+        base_cmd_vel_topic: /cmd_vel
+        base_odom_timeout: 0.25
+        # 21D extension: convert an explicit [x,z,phi] command with the
+        # unmodified FiveAges planner and feed q1/q2/q3 into the joint OCS2.
+        waist_reference_enabled: true
+        waist_reference_topic: /ocs2_arm_controller/waist_reference
+        waist_l1: 0.322
+        waist_l2: 0.355
+        waist_rotation_direction: [1.0, 1.0, 1.0]
+        waist_angle_offset: [0.0, 0.0, 0.0]
+        joints:
+          - torso_joint1
+          - torso_joint2
+          - torso_joint3
+          - torso_joint4
+          - left_joint1
+          - left_joint2
+          - left_joint3
+          - left_joint4
+          - left_joint5
+          - left_joint6
+          - left_joint7
+          - right_joint1
+          - right_joint2
+          - right_joint3
+          - right_joint4
+          - right_joint5
+          - right_joint6
+          - right_joint7
+        home_1: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        home_2: [1.833, -2.792, -0.913, 0.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0]

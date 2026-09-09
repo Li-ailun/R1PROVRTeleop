@@ -4,10 +4,6 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_bas
 终端 2：启动 21D OCS2
 cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_base
 ./scripts/start_ocs2_mobile.sh
-终端 3：发送已验证的腰部参考
-cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_base
-./scripts/send_waist_reference.sh 0.10 0.65 0.00
-
 终端 4：监视参与度
 cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_base
 

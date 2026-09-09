@@ -1,0 +1,9 @@
+# Generated locally by this experiment.
+cache/
+logs/
+ros_ws/build/
+ros_ws/install/
+ros_ws/log/
+__pycache__/
+*.pyc
+
