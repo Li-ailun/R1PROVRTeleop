@@ -10,7 +10,7 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_bas
 ./scripts/monitor_21d_sphere_test.sh
 它会显示：
 底盘 x/y/yaw
-torso 关节变化
+torso 关节变化啊啊啊
 左臂关节变化
 右臂关节变化
 左右末端位置误差
