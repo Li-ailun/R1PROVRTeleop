@@ -1,1 +1,0 @@
-/home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_base/ros_ws/src/ocs2_arm_controller/include/ocs2_arm_controller/FSM/StateHold.h
