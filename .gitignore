@@ -228,3 +228,8 @@ CMakeFiles/
 
 # External reference repositories used for source audit
 /fiveages_r1pro_legubiao_humble_mobile_base_constraints_next/external/rby1-wbc/
+
+# Generated artifacts in R1Pro legubiao experiment copies
+/fiveages_r1pro_legubiao_humble_*/build.copied_baseline/
+/fiveages_r1pro_legubiao_humble_*/ros_ws/install.copied_baseline/
+/fiveages_r1pro_legubiao_humble_*/backups/

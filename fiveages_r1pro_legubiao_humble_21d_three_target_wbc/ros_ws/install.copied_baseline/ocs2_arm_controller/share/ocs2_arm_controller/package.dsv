@@ -1,8 +1,0 @@
-source;share/ocs2_arm_controller/hook/cmake_prefix_path.ps1
-source;share/ocs2_arm_controller/hook/cmake_prefix_path.dsv
-source;share/ocs2_arm_controller/hook/cmake_prefix_path.sh
-source;share/ocs2_arm_controller/local_setup.bash
-source;share/ocs2_arm_controller/local_setup.dsv
-source;share/ocs2_arm_controller/local_setup.ps1
-source;share/ocs2_arm_controller/local_setup.sh
-source;share/ocs2_arm_controller/local_setup.zsh
