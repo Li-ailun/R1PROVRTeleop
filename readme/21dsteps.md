@@ -1,15 +1,16 @@
 终端 1：启动 Isaac Sim
-cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_base_constraints
+# 终端1
+cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_21d_three_target_wbc
 ./scripts/start_isaac_mobile_base.sh
 
 终端 2：启动 21D OCS2
-cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_mobile_base_constraints
+# 终端2
+cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_21d_three_target_wbc
 ./scripts/start_ocs2_mobile.sh
 
 终端 3：监视参与度
-FSM=3 observed; synchronized target gate is armed
-Opened synchronized dual-target gate: pair=1 reason=initial-current-poses
-
+# 终端3，可选监控
+cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_21d_three_target_wbc
 ./scripts/monitor_21d_sphere_test.sh
 它会显示：
 底盘 x/y/yaw
