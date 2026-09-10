@@ -22,6 +22,8 @@ namespace ocs2::mobile_manipulator
                                const std::string& bodyLinkName,
                                scalar_t rollTolerance,
                                scalar_t pitchTolerance,
+                               scalar_t targetRoll,
+                               scalar_t targetPitch,
                                int modelType);
 
         ~BodyRelativeConstraint() override = default;
@@ -30,6 +32,7 @@ namespace ocs2::mobile_manipulator
         {
             return new BodyRelativeConstraint(*endEffectorKinematicsPtr_, bodyLinkName_,
                                               rollTolerance_, pitchTolerance_,
+                                              targetRoll_, targetPitch_,
                                               modelType_);
         }
 
@@ -52,6 +55,8 @@ namespace ocs2::mobile_manipulator
         std::string bodyLinkName_;
         scalar_t rollTolerance_;
         scalar_t pitchTolerance_;
+        scalar_t targetRoll_;
+        scalar_t targetPitch_;
         int modelType_;
 
         // Kinematics interface
@@ -65,4 +70,3 @@ namespace ocs2::mobile_manipulator
         mutable vector3_t targetPosition_;
     };
 }
-

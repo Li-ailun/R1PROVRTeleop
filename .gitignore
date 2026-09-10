@@ -225,3 +225,6 @@ CMakeFiles/
 /fiveages_r1pro_legubiao_humble_mobile_base_constraints*/build.copied_baseline/
 /fiveages_r1pro_legubiao_humble_mobile_base_constraints*/ros_ws/install.copied_baseline/
 /fiveages_r1pro_legubiao_humble_mobile_base_constraints*/backups/
+
+# External reference repositories used for source audit
+/fiveages_r1pro_legubiao_humble_mobile_base_constraints_next/external/rby1-wbc/

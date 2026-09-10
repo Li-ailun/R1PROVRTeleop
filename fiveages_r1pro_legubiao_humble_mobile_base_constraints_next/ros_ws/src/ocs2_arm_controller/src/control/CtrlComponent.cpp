@@ -105,6 +105,8 @@ namespace ocs2::mobile_manipulator
 
         // Initialize FSM command publisher (for stopping all controllers)
         fsm_command_publisher_ = node_->create_publisher<std_msgs::msg::Int32>("/fsm_command", 10);
+        body_current_pose_publisher_ =
+            node_->create_publisher<geometry_msgs::msg::PoseStamped>("/body_current_pose", 10);
     }
 
     void CtrlComponent::setupMobileBaseIo()
@@ -336,6 +338,25 @@ namespace ocs2::mobile_manipulator
             auto pub_scope = rt_timing_.scope(&rt_timing_.ee_pub_us);
             visualizer_->publishEndEffectorPoses(time, poses);
         }
+
+        if (body_current_pose_publisher_ &&
+            (last_body_pose_publish_time_.nanoseconds() == 0 ||
+             (time - last_body_pose_publish_time_).seconds() >= dds_publish_period_sec_))
+        {
+            const vector_t body_pose = computeBodyPose(observation_.state);
+            geometry_msgs::msg::PoseStamped message;
+            message.header.stamp = time;
+            message.header.frame_id = interface_->getManipulatorModelInfo().baseFrame;
+            message.pose.position.x = body_pose(0);
+            message.pose.position.y = body_pose(1);
+            message.pose.position.z = body_pose(2);
+            message.pose.orientation.x = body_pose(3);
+            message.pose.orientation.y = body_pose(4);
+            message.pose.orientation.z = body_pose(5);
+            message.pose.orientation.w = body_pose(6);
+            body_current_pose_publisher_->publish(message);
+            last_body_pose_publish_time_ = time;
+        }
     }
 
     void CtrlComponent::evaluatePolicy(const rclcpp::Time& time)
@@ -438,6 +459,27 @@ namespace ocs2::mobile_manipulator
         }
     }
 
+    vector_t CtrlComponent::computeBodyPose(const vector_t& state) const
+    {
+        auto pinocchioInterface = interface_->getPinocchioInterface();
+        const auto& model = pinocchioInterface.getModel();
+        auto& data = pinocchioInterface.getData();
+        MobileManipulatorPinocchioMapping mapping(interface_->getManipulatorModelInfo());
+        const vector_t q = mapping.getPinocchioJointPosition(state);
+        pinocchio::forwardKinematics(model, data, q);
+        pinocchio::updateFramePlacements(model, data);
+        const auto frameId = model.getFrameId("torso_link4");
+        if (frameId >= model.frames.size())
+        {
+            throw std::runtime_error("BODY_TRACKING frame torso_link4 is missing from Pinocchio model");
+        }
+        const auto& placement = data.oMf[frameId];
+        const Eigen::Quaterniond quat(placement.rotation());
+        vector_t pose(7);
+        pose << placement.translation(), quat.x(), quat.y(), quat.z(), quat.w();
+        return pose;
+    }
+
     void CtrlComponent::resetMpc()
     {
         // Update observation time to current time
@@ -464,6 +506,7 @@ namespace ocs2::mobile_manipulator
             const auto poses = visualizer_->computeEndEffectorPoses(observation_.state);
             vector_t left_initial_ee_state = poses.left;
             vector_t right_initial_ee_state = poses.right;
+            vector_t body_initial_state = computeBodyPose(observation_.state);
 
             // Output initial target trajectory information
             RCLCPP_INFO(node_->get_logger(),
@@ -479,7 +522,13 @@ namespace ocs2::mobile_manipulator
                         right_initial_ee_state(0), right_initial_ee_state(1), right_initial_ee_state(2),
                         // Position x, y, z
                         right_initial_ee_state(3), right_initial_ee_state(4), right_initial_ee_state(5),
-                        right_initial_ee_state(6)); // Quaternion w, x, y, z
+                        right_initial_ee_state(6)); // Quaternion x, y, z, w
+            RCLCPP_INFO(node_->get_logger(),
+                        "Body EE State (torso_link4): [%.3f, %.3f, %.3f, %.3f, %.3f, %.3f, %.3f]",
+                        body_initial_state(0), body_initial_state(1), body_initial_state(2),
+                        // Position x, y, z
+                        body_initial_state(3), body_initial_state(4), body_initial_state(5),
+                        body_initial_state(6)); // Quaternion x, y, z, w
 
             // 将当前末端执行器pose设置到PoseBasedReferenceManager缓存
             if (pose_reference_manager_)
@@ -487,15 +536,17 @@ namespace ocs2::mobile_manipulator
                 pose_reference_manager_->setCurrentObservation(observation_);
                 pose_reference_manager_->setCurrentEndEffectorPoses(left_initial_ee_state, right_initial_ee_state,
                                                                     false);
+                pose_reference_manager_->setBodyPoseReference(body_initial_state);
                 // Explicit enter publish: markers subscribe to *_current_target.
                 pose_reference_manager_->publishCurrentTargetsFromCache();
             }
 
-            // Dual arm mode: create target trajectory containing two end effectors
-            // 14-dimensional state vector: [left_x, left_y, left_z, left_qw, left_qx, left_qy, left_qz,
-            //                               right_x, right_y, right_z, right_qw, right_qx, right_qy, right_qz]
-            vector_t dual_arm_target = (vector_t(14) <<
-                left_initial_ee_state, right_initial_ee_state).finished();
+            vector_t dual_arm_target =
+                ocs2::controller_common::PoseBasedReferenceManager::assembleWheelHumanoidTargetState(
+                    left_initial_ee_state, right_initial_ee_state, body_initial_state);
+
+            RCLCPP_INFO(node_->get_logger(),
+                        "BODY_TRACKING active: frame=torso_link4, reference=left7+right7+body7");
 
             target_trajectories = TargetTrajectories({observation_.time},
                                                      {dual_arm_target},

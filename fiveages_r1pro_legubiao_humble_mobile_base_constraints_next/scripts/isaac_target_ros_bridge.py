@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Direct bridge between Isaac dual spheres and 21D OCS2 targets."""
+"""Direct bridge between three Isaac targets and 21D BODY_TRACKING."""
 
 import json
 import math
@@ -10,6 +10,7 @@ import traceback
 
 import rclpy
 from geometry_msgs.msg import PoseStamped
+from nav_msgs.msg import Path
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Int32
@@ -43,17 +44,15 @@ class IsaacTargetRosBridge(Node):
         self.socket.setblocking(False)
         self.isaac_address = ("127.0.0.1", ISAAC_PORT)
         self.current_pose_period = 0.1
-        self.last_current_pose_send = {"left": 0.0, "right": 0.0}
-        self.current_pose = {"left": None, "right": None}
-        self.target_pose = {"left": None, "right": None}
+        self.sides = ("left", "right", "body")
+        self.last_current_pose_send = {side: 0.0 for side in self.sides}
+        self.current_pose = {side: None for side in self.sides}
+        self.target_pose = {side: None for side in self.sides}
         self.fsm_state = None
         self.initial_pair_published = False
         self.pair_sequence = 0
 
-        self.target_publishers = {
-            side: self.create_publisher(PoseStamped, f"/{side}_target/stamped", 10)
-            for side in ("left", "right")
-        }
+        self.triple_publisher = self.create_publisher(Path, "/dual_target/stamped", 10)
         self.pose_subscriptions = [
             self.create_subscription(
                 PoseStamped,
@@ -63,12 +62,15 @@ class IsaacTargetRosBridge(Node):
             )
             for side in ("left", "right")
         ]
+        self.pose_subscriptions.append(self.create_subscription(
+            PoseStamped, "/body_current_target",
+            lambda msg: self.forward_current_pose("body", msg), 10))
         self.fsm_subscription = self.create_subscription(
             Int32, "/fsm_state", self.handle_fsm_state, FSM_QOS
         )
         self.create_timer(0.01, self.receive_targets)
         self.get_logger().info(
-            "21D synchronized dual-sphere bridge ready; waiting for both current poses and FSM=3"
+            "21D BODY_TRACKING bridge ready; waiting for left/right/body poses and FSM=3"
         )
 
     @staticmethod
@@ -81,10 +83,14 @@ class IsaacTargetRosBridge(Node):
         if pose is None:
             self.get_logger().warning(f"Ignored invalid {side} current_pose")
             return
+        if side == "body" and math.sqrt(sum(value * value for value in pose[:3])) < 1.0e-6:
+            # The upstream manager's constructor cache is identity at the
+            # origin. It is not a measured torso_link4 pose.
+            return
         self.current_pose[side] = pose
         # Before a sphere is moved, its deterministic target is its measured
         # end-effector pose.  This gives the gate a complete left/right pair.
-        if self.target_pose[side] is None:
+        if self.target_pose[side] is None or not self.initial_pair_published:
             self.target_pose[side] = pose
         now = time.monotonic()
         if now - self.last_current_pose_send[side] < self.current_pose_period:
@@ -105,7 +111,7 @@ class IsaacTargetRosBridge(Node):
 
     def pair_ready(self):
         return self.fsm_state == 3 and all(
-            self.target_pose[side] is not None for side in ("left", "right")
+            self.target_pose[side] is not None for side in self.sides
         )
 
     @staticmethod
@@ -126,22 +132,30 @@ class IsaacTargetRosBridge(Node):
         if not self.pair_ready():
             return False
         stamp = self.get_clock().now().to_msg()
-        messages = {}
-        for side in ("left", "right"):
+        messages = []
+        for side in self.sides:
             msg = PoseStamped()
             self.fill_pose_message(msg, self.target_pose[side], stamp)
-            messages[side] = msg
-        # Publish both cached targets back-to-back with exactly the same stamp.
-        # ROS topics are separate, but OCS2 never sees an intentionally missing
-        # side and every user update refreshes the complete pair.
-        self.target_publishers["left"].publish(messages["left"])
-        self.target_publishers["right"].publish(messages["right"])
+            messages.append(msg)
+        path = Path()
+        path.header.stamp = stamp
+        path.header.frame_id = "base_link"
+        path.poses = messages
+        self.triple_publisher.publish(path)
         self.pair_sequence += 1
         if not self.initial_pair_published:
             self.get_logger().warning(
-                f"Opened synchronized dual-target gate: "
-                f"pair={self.pair_sequence} reason={reason}"
+                f"Opened synchronized three-target gate: "
+                f"triple={self.pair_sequence} reason={reason}"
             )
+            for side in self.sides:
+                pose = self.target_pose[side]
+                self.get_logger().info(
+                    f"Initial {side} target: "
+                    f"position=[{pose[0]:.3f}, {pose[1]:.3f}, {pose[2]:.3f}], "
+                    f"quaternion_xyzw=[{pose[3]:.3f}, {pose[4]:.3f}, "
+                    f"{pose[5]:.3f}, {pose[6]:.3f}]"
+                )
             self.initial_pair_published = True
         return True
 
@@ -156,7 +170,7 @@ class IsaacTargetRosBridge(Node):
                 data = json.loads(payload.decode("utf-8"))
                 side = data.get("side")
                 pose = normalize_pose(data.get("pose"))
-                if data.get("kind") == "target" and side in self.target_publishers and pose:
+                if data.get("kind") == "target" and side in self.target_pose and pose:
                     latest[side] = pose
             except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
                 self.get_logger().warning("Ignored malformed Isaac target packet")

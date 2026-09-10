@@ -1,4 +1,4 @@
-"""Session-only dual 6D end-effector pose gizmos for the mobile R1 Pro stage."""
+"""Session-only left, right, and body 6D target gizmos for BODY_TRACKING."""
 
 import json
 import math
@@ -21,19 +21,20 @@ MAX_PACKETS_PER_FRAME = 32
 
 
 class EndEffectorTargetGizmos:
-    """Expose two selectable world/odom 6D pose targets without saving the USD."""
+    """Expose three selectable world/odom 6D pose targets without saving the USD."""
 
     def __init__(self, stage):
         self.stage = stage
         self.current = {
             "left": (-0.034, 0.252, 0.638, 0.0, 0.707, 0.0, 0.707),
             "right": (-0.034, -0.252, 0.638, 0.0, 0.707, 0.0, 0.707),
+            "body": (0.0, 0.0, 0.75, 0.0, 0.0, 0.0, 1.0),
         }
         self.targets = {}
         self.last_sent = {}
-        self.synced = {"left": False, "right": False}
-        self.last_publish_time = {"left": 0.0, "right": 0.0}
-        self.last_wait_warning_time = {"left": 0.0, "right": 0.0}
+        self.synced = {side: False for side in self.current}
+        self.last_publish_time = {side: 0.0 for side in self.current}
+        self.last_wait_warning_time = {side: 0.0 for side in self.current}
         self.last_backlog_warning_time = 0.0
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -54,15 +55,17 @@ class EndEffectorTargetGizmos:
             ["/World/OCS2Targets/LeftTarget"], True
         )
         carb.log_warn(
-            "[R1PRO 21D TARGET] dual 6D pose gizmos created in the session layer; "
-            "dark means waiting for measured EE poses"
+            "[R1PRO BODY_TRACKING] three 6D pose gizmos created; "
+            "dark means waiting for measured poses"
         )
 
     @staticmethod
     def _color(side, ready):
         if side == "left":
             return Gf.Vec3f(0.1, 0.8, 1.0) if ready else Gf.Vec3f(0.08, 0.24, 0.30)
-        return Gf.Vec3f(1.0, 0.25, 0.15) if ready else Gf.Vec3f(0.30, 0.10, 0.07)
+        if side == "right":
+            return Gf.Vec3f(1.0, 0.25, 0.15) if ready else Gf.Vec3f(0.30, 0.10, 0.07)
+        return Gf.Vec3f(0.25, 1.0, 0.35) if ready else Gf.Vec3f(0.08, 0.30, 0.10)
 
     @staticmethod
     def _normalized_pose(pose):

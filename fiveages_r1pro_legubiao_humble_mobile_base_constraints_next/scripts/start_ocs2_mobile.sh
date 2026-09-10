@@ -71,7 +71,7 @@ CPPAD_ROOT="$ROOT/cache/ocs2/galaxea_r1pro_omni"
 TARGET_BRIDGE="$ROOT/scripts/isaac_target_ros_bridge.py"
 mkdir -p "$CPPAD_ROOT"
 if [[ ! -x "$TARGET_BRIDGE" ]]; then
-  echo "[ERROR] Missing executable dual-sphere target bridge: $TARGET_BRIDGE" >&2
+  echo "[ERROR] Missing executable three-target bridge: $TARGET_BRIDGE" >&2
   exit 1
 fi
 
@@ -103,13 +103,13 @@ echo "[INFO] Overlay:       $PACKAGE_PREFIX"
 echo "[INFO] OCS2 model:    21D = base(x,y,yaw) + torso(4) + arms(14)"
 echo "[INFO] Base feedback: /r1pro/odom"
 echo "[INFO] Base command:  OCS2 -> /cmd_vel -> Isaac (direct)"
-echo "[INFO] EE targets:    Isaac dual spheres -> synchronized pair gate -> OCS2"
+echo "[INFO] Targets:       Isaac left/right/body -> synchronized triple -> OCS2"
 if [[ "$RECOMPILE" == true ]]; then
   echo "[INFO] First mobile launch: compiling the independent 21D CppAD cache."
 else
   echo "[INFO] Reusing the independent 21D CppAD cache."
 fi
-echo "[INFO] The launcher will enter OCS2 and enable both spheres automatically."
+echo "[INFO] The launcher will enter BODY_TRACKING and enable all three targets automatically."
 
 python3 "$TARGET_BRIDGE" &
 TARGET_BRIDGE_PID=$!
@@ -137,7 +137,7 @@ trap cleanup EXIT INT TERM
 sleep 0.3
 if ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null; then
   wait "$TARGET_BRIDGE_PID" || true
-  echo "[ERROR] Dual-sphere target bridge failed during startup." >&2
+  echo "[ERROR] Three-target bridge failed during startup." >&2
   exit 1
 fi
 
@@ -167,7 +167,7 @@ CONTROLLER_DEADLINE=$((SECONDS + CONTROLLER_START_TIMEOUT))
 CONTROLLER_ACTIVE=false
 while (( SECONDS < CONTROLLER_DEADLINE )); do
   if ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null; then
-    echo "[ERROR] Dual-sphere target bridge exited during controller startup." >&2
+    echo "[ERROR] Three-target bridge exited during controller startup." >&2
     exit 1
   fi
   if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
@@ -195,16 +195,16 @@ if [[ "$CONTROLLER_ACTIVE" != true ]]; then
 fi
 echo "[PASS] ocs2_arm_controller is active; OCS2 launcher startup complete"
 
-echo "[INFO] Entering fsm_state=3; dual targets open only after both sides are ready"
+echo "[INFO] Entering fsm_state=3 BODY_TRACKING; gate opens after left/right/body are ready"
 python3 "$ROOT/scripts/arm_ocs2_spheres.py" --direct
-echo "[PASS] OCS2 is active; drag either Isaac sphere now"
+echo "[PASS] BODY_TRACKING is active; drag LeftTarget, RightTarget, or BodyTarget now"
 
 set +e
 wait -n "$TARGET_BRIDGE_PID" "$LAUNCH_PID"
 STATUS=$?
 set -e
 if ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null && kill -0 "$LAUNCH_PID" 2>/dev/null; then
-  echo "[ERROR] Dual-sphere target bridge exited; stopping OCS2." >&2
+  echo "[ERROR] Three-target bridge exited; stopping OCS2." >&2
   exit 1
 fi
 exit "$STATUS"

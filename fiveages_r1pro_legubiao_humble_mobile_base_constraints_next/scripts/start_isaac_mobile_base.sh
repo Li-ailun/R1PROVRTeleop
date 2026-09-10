@@ -66,7 +66,7 @@ echo "[INFO] Shared USD: $R1PRO_SHARED_USD"
 echo "[INFO] Commands: /cmd_vel"
 echo "[INFO] Feedback: /r1pro/base_pose, /r1pro/odom"
 echo "[INFO] Targets: /World/OCS2Targets/{LeftTarget,RightTarget} (session-only)"
-echo "[INFO] In Isaac: select sphere; W=translate, E=rotate, F=focus"
+echo "[INFO] In Isaac: select LeftTarget, RightTarget, or BodyTarget; W=translate, E=rotate, F=focus"
 echo "[WARN] OCS2 is not started by this launcher."
 
 "$ISAAC_PYTHON" "$ISAAC_RUNTIME" &

@@ -11,16 +11,22 @@ namespace ocs2::mobile_manipulator
                                                    const std::string& bodyLinkName,
                                                    scalar_t rollTolerance,
                                                    scalar_t pitchTolerance,
+                                                   scalar_t targetRoll,
+                                                   scalar_t targetPitch,
                                                    int modelType)
         : StateConstraint(ConstraintOrder::Linear)
           , bodyLinkName_(bodyLinkName)
           , rollTolerance_(rollTolerance)
           , pitchTolerance_(pitchTolerance)
+          , targetRoll_(targetRoll)
+          , targetPitch_(targetPitch)
           , modelType_(modelType)
           , endEffectorKinematicsPtr_(endEffectorKinematics.clone())
     {
-        // 初始化目标姿态为单位四元数（无旋转）
-        targetOrientation_ = quaternion_t::Identity();
+        // Zero targets preserve the original upright-body behavior.
+        targetOrientation_ = quaternion_t(
+            Eigen::AngleAxis<scalar_t>(targetPitch_, vector3_t::UnitY()) *
+            Eigen::AngleAxis<scalar_t>(targetRoll_, vector3_t::UnitX()));
         targetPosition_ = vector3_t::Zero();
 
         // Cache PinocchioEndEffectorKinematics pointer

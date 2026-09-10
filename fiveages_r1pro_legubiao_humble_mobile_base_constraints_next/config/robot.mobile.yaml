@@ -12,14 +12,8 @@ control:
         base_odom_topic: /r1pro/odom
         base_cmd_vel_topic: /cmd_vel
         base_odom_timeout: 0.25
-        # 21D extension: convert an explicit [x,z,phi] command with the
-        # unmodified FiveAges planner and feed q1/q2/q3 into the joint OCS2.
-        waist_reference_enabled: true
-        waist_reference_topic: /ocs2_arm_controller/waist_reference
-        waist_l1: 0.322
-        waist_l2: 0.355
-        waist_rotation_direction: [1.0, 1.0, 1.0]
-        waist_angle_offset: [0.0, 0.0, 0.0]
+        # BODY_TRACKING replaces the legacy WaistLiftingPlaner reference path.
+        waist_reference_enabled: false
         joints:
           - torso_joint1
           - torso_joint2

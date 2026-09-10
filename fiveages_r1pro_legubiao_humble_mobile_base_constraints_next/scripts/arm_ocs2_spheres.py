@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enter OCS2; the bridge opens both cached sphere targets as one pair."""
+"""Enter OCS2; the bridge opens cached left/right/body targets as one triple."""
 
 import argparse
 import time
@@ -47,11 +47,13 @@ def main():
     rclpy.init()
     node = DirectOcs2Entry()
     try:
-        node.wait_for(lambda: node.fsm is not None, 20.0, "no /fsm_state feedback")
-        if node.fsm != 3:
+        deadline = time.monotonic() + 30.0
+        while node.fsm != 3:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("controller did not confirm fsm_state=3")
             node.publish_fsm(3)
-            node.wait_for(lambda: node.fsm == 3, 15.0, "controller did not enter OCS2")
-        print("[PASS] fsm_state=3; synchronized dual-sphere OCS2 control is active", flush=True)
+            rclpy.spin_once(node, timeout_sec=0.15)
+        print("[PASS] fsm_state=3; BODY_TRACKING three-target OCS2 control is active", flush=True)
     except Exception as error:
         print(f"[FAIL] {error}", flush=True)
         raise SystemExit(1)

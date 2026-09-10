@@ -175,6 +175,9 @@ namespace ocs2::mobile_manipulator
                                                              bool usePreComputation,
                                                              const std::string& libraryFolder,
                                                              bool recompileLibraries);
+        std::unique_ptr<StateCost> getBodyPoseConstraint(const PinocchioInterface& pinocchioInterface,
+                                                         const std::string& taskFile,
+                                                         const std::string& prefix);
         std::unique_ptr<StateInputCost> getJointLimitSoftConstraint(const PinocchioInterface& pinocchioInterface,
                                                                     const std::string& taskFile);
         std::unique_ptr<StateCost> getEnvironmentCollisionConstraint(const PinocchioInterface& pinocchioInterface,

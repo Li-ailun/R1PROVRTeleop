@@ -24,10 +24,12 @@
 #include <ocs2_core/thread_support/ThreadPool.h>
 #include <ocs2_ddp/GaussNewtonDDP_MPC.h>
 #include <ocs2_mobile_manipulator/MobileManipulatorInterface.h>
+#include <ocs2_mobile_manipulator/MobileManipulatorPinocchioMapping.h>
 #include <ocs2_mpc/MPC_BASE.h>
 #include <ocs2_mpc/MPC_MRT_Interface.h>
 #include <ocs2_msgs/msg/mpc_observation.hpp>
 #include <geometry_msgs/msg/twist.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rcl_interfaces/msg/set_parameters_result.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -235,6 +237,10 @@ namespace ocs2::mobile_manipulator
             ref_ctx.dual_arm = interface_->dual_arm_;
             ref_ctx.base_frame = interface_->getManipulatorModelInfo().baseFrame;
             ref_ctx.input_dim = interface_->getManipulatorModelInfo().inputDim;
+            ref_ctx.reference_target_state_dim =
+                ocs2::controller_common::Ocs2ReferenceTargetContext::kWheelHumanoidTargetStateDim;
+            ref_ctx.body_pose_from_current_state = true;
+            ref_ctx.body_target_enabled = true;
             pose_reference_manager_ = std::make_shared<ocs2::controller_common::PoseBasedReferenceManager>(
                 robot_name_, interface_->getReferenceManagerPtr(), ref_ctx);
             pose_reference_manager_->subscribe(node_);
@@ -280,6 +286,7 @@ namespace ocs2::mobile_manipulator
         void publishZeroBaseCommand() const;
         /** Publish left/right(/body) current_target from cache (call on OCS2 enter for marker sync). */
         void publishCachedCurrentTargets() const;
+        vector_t computeBodyPose(const vector_t& state) const;
 
         /**
          * Self-collision markers + traj recording at MPC cadence on a dedicated thread
@@ -363,6 +370,7 @@ namespace ocs2::mobile_manipulator
         rclcpp::Publisher<ocs2_msgs::msg::MpcObservation>::SharedPtr mpc_observation_publisher_;
         rclcpp::Publisher<std_msgs::msg::Int32>::SharedPtr fsm_command_publisher_;
         rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr base_command_publisher_;
+        rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr body_current_pose_publisher_;
         rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr base_odom_subscription_;
 
         // Visualization component
@@ -448,6 +456,7 @@ namespace ocs2::mobile_manipulator
         std::atomic<int64_t> mpc_period_us_{10000};
         double dds_publish_hz_{50.0};
         double dds_publish_period_sec_{0.02};
+        rclcpp::Time last_body_pose_publish_time_{0, 0, RCL_ROS_TIME};
         rclcpp::Time last_dds_publish_time_{0, 0, RCL_ROS_TIME};
         mutable std::optional<pinocchio::Data> rnea_data_;
     };

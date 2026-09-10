@@ -26,6 +26,7 @@ add_library(${PROJECT_NAME}
         src/MobileManipulatorPinocchioMapping.cpp
         src/cost/WaistReferenceCost.cpp
         src/constraint/EndEffectorConstraint.cpp
+        src/constraint/BodyPoseConstraint.cpp
         src/constraint/BodyRelativeConstraint.cpp
         src/constraint/EnvironmentCollisionConstraint.cpp
         src/collision/EnvironmentGeometryInterface.cpp

@@ -53,6 +53,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ocs2_mobile_manipulator/MobileManipulatorPreComputation.h"
 #include "ocs2_mobile_manipulator/constraint/EndEffectorConstraint.h"
 #include "ocs2_mobile_manipulator/constraint/BodyRelativeConstraint.h"
+#include "ocs2_mobile_manipulator/constraint/BodyPoseConstraint.h"
 
 #include "ocs2_mobile_manipulator/constraint/MobileManipulatorSelfCollisionConstraint.h"
 #include "ocs2_mobile_manipulator/constraint/EnvironmentCollisionConstraint.h"
@@ -240,6 +241,15 @@ namespace ocs2::mobile_manipulator
         problem_.finalSoftConstraintPtr->add("finalEndEffector", getEndEffectorConstraint(
                                                  *pinocchioInterfacePtr_, taskFile, "finalEndEffector",
                                                  usePreComputation, libraryFolder, recompileLibraries));
+
+        bool activateBodyTracking = false;
+        loadData::loadPtreeValue(pt, activateBodyTracking, "bodyTracking.activate", false);
+        if (activateBodyTracking)
+        {
+            problem_.stateSoftConstraintPtr->add(
+                "bodyTracking", getBodyPoseConstraint(*pinocchioInterfacePtr_, taskFile,
+                                                       "bodyTracking"));
+        }
         // self-collision avoidance constraint
         selfCollisionEnabled_ = true;
         loadData::loadPtreeValue(pt, selfCollisionEnabled_, "selfCollision.activate", true);
@@ -716,6 +726,33 @@ namespace ocs2::mobile_manipulator
         return boxConstraints;
     }
 
+    std::unique_ptr<StateCost> MobileManipulatorInterface::getBodyPoseConstraint(
+        const PinocchioInterface& pinocchioInterface,
+        const std::string& taskFile, const std::string& prefix)
+    {
+        boost::property_tree::ptree pt;
+        boost::property_tree::read_info(taskFile, pt);
+        std::string bodyLinkName = "torso_link4";
+        scalar_t muPosition = 1.0;
+        scalar_t muOrientation = 1.0;
+        loadData::loadPtreeValue(pt, bodyLinkName, prefix + ".bodyLinkName", false);
+        loadData::loadPtreeValue(pt, muPosition, prefix + ".muPosition", true);
+        loadData::loadPtreeValue(pt, muOrientation, prefix + ".muOrientation", true);
+
+        MobileManipulatorPinocchioMapping mapping(manipulatorModelInfo_);
+        PinocchioEndEffectorKinematics kinematics(pinocchioInterface, mapping, {bodyLinkName});
+        auto constraint = std::make_unique<BodyPoseConstraint>(kinematics, *referenceManagerPtr_);
+        std::vector<std::unique_ptr<PenaltyBase>> penalties(6);
+        std::generate_n(penalties.begin(), 3,
+                        [&] { return std::make_unique<QuadraticPenalty>(muPosition); });
+        std::generate_n(penalties.begin() + 3, 3,
+                        [&] { return std::make_unique<QuadraticPenalty>(muOrientation); });
+        std::cerr << " #### BODY_TRACKING frame: " << bodyLinkName
+                  << ", muPosition: " << muPosition
+                  << ", muOrientation: " << muOrientation << '\n';
+        return std::make_unique<StateSoftConstraint>(std::move(constraint), std::move(penalties));
+    }
+
     std::unique_ptr<StateCost> MobileManipulatorInterface::getBodyRelativeConstraint(
         const PinocchioInterface& pinocchioInterface,
         const std::string& taskFile, const std::string& prefix,
@@ -731,6 +768,8 @@ namespace ocs2::mobile_manipulator
         std::string bodyLinkName = "base_link"; // default link name
         scalar_t rollTolerance = 0.1; // default roll tolerance (radians)
         scalar_t pitchTolerance = 0.1; // default pitch tolerance (radians)
+        scalar_t targetRoll = 0.0; // default preserves upright-body behavior
+        scalar_t targetPitch = 0.0; // default preserves upright-body behavior
         scalar_t muRoll = 1.0; // default roll penalty weight
         scalar_t muPitch = 1.0; // default pitch penalty weight
 
@@ -741,6 +780,8 @@ namespace ocs2::mobile_manipulator
         loadData::loadPtreeValue(pt, bodyLinkName, prefix + ".bodyLinkName", false);
         loadData::loadPtreeValue(pt, rollTolerance, prefix + ".rollTolerance", false);
         loadData::loadPtreeValue(pt, pitchTolerance, prefix + ".pitchTolerance", false);
+        loadData::loadPtreeValue(pt, targetRoll, prefix + ".targetRoll", false);
+        loadData::loadPtreeValue(pt, targetPitch, prefix + ".targetPitch", false);
         loadData::loadPtreeValue(pt, muRoll, prefix + ".muRoll", false);
         loadData::loadPtreeValue(pt, muPitch, prefix + ".muPitch", false);
 
@@ -753,6 +794,8 @@ namespace ocs2::mobile_manipulator
             << std::endl;
         std::cerr << " #### Pitch tolerance: " << pitchTolerance << " rad (" << (pitchTolerance * 180.0 / M_PI) <<
             " deg)" << std::endl;
+        std::cerr << " #### Target roll: " << targetRoll << " rad (" << (targetRoll * 180.0 / M_PI) << " deg)" << std::endl;
+        std::cerr << " #### Target pitch: " << targetPitch << " rad (" << (targetPitch * 180.0 / M_PI) << " deg)" << std::endl;
         std::cerr << " #### Roll penalty weight: " << muRoll << std::endl;
         std::cerr << " #### Pitch penalty weight: " << muPitch << std::endl;
         std::cerr << " #### X position penalty weight: " << muPositionX << std::endl;
@@ -773,6 +816,7 @@ namespace ocs2::mobile_manipulator
             // Create our specialized constraint
             constraint = std::make_unique<BodyRelativeConstraint>(eeKinematics, bodyLinkName,
                                                                   rollTolerance, pitchTolerance,
+                                                                  targetRoll, targetPitch,
                                                                   static_cast<int>(manipulatorModelInfo_.
                                                                       manipulatorModelType));
         }
@@ -791,6 +835,7 @@ namespace ocs2::mobile_manipulator
             // Create our specialized constraint
             constraint = std::make_unique<BodyRelativeConstraint>(eeKinematics, bodyLinkName,
                                                                   rollTolerance, pitchTolerance,
+                                                                  targetRoll, targetPitch,
                                                                   static_cast<int>(manipulatorModelInfo_.
                                                                       manipulatorModelType));
         }
