@@ -87,6 +87,27 @@ else
 fi
 
 echo
+echo "===== OFFICIAL REFERENCE ====="
+
+check_file "official_reference/vr_teleoperation_whole_body.launch.py"
+check_file "official_reference/R1PROVRTeleop_whole_body.d/hdas.yaml"
+check_file "official_reference/R1PROVRTeleop_whole_body.d/mobiman.yaml"
+check_file "official_reference/R1PROVRTeleop_whole_body.d/ros2_discover.yaml"
+check_file "official_reference/R1PROVRTeleop_whole_body.d/system.yaml"
+check_file "official_reference/R1PROVRTeleop_whole_body.d/teleop.yaml"
+check_file "official_reference/R1PROVRTeleop_whole_body.d/tools.yaml"
+
+if (
+    cd "$ROOT" &&
+    sha256sum -c provenance/OFFICIAL_REFERENCE_SHA256SUMS.txt >/dev/null 2>&1
+); then
+    echo "[PASS] official reference SHA256 verified"
+else
+    echo "[FAIL] official reference SHA256 mismatch"
+    FAIL=1
+fi
+
+echo
 echo "===== RESULT ====="
 
 if [ "$FAIL" -eq 0 ]; then

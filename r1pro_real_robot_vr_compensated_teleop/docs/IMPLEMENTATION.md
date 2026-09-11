@@ -107,3 +107,32 @@ VR 状态：
     fiveages_r1pro_legubiao_humble_21d_three_target_wbc
 
 不要混淆。
+
+## 官方基线与补偿版本关系
+
+官方原版保存在：
+
+    official_reference/
+
+我们的补偿实现保存在：
+
+    runtime/
+    sessions/
+
+完整实机历史源码保存在：
+
+    orin_runtime_snapshot/
+
+其关系为：
+
+    Galaxea 官方 VR teleoperation
+                |
+                | 官方文件保持不变
+                v
+    自定义 selector session
+                |
+                +-- 1 -> 官方原版遥操
+                |
+                +-- 2 -> torso resume-offset 补偿版遥操
+
+因此 official_reference/ 不作为开发目录，只作为当时官方基线。

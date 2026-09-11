@@ -77,3 +77,22 @@ Galaxea 官方目录：
 本目录完成验证后作为历史功能封档。
 
 后续 WBC、VR-to-Isaac、VLA 等工作不要继续在本目录中开发。
+
+## 官方原版参考
+
+目录：
+
+    official_reference/
+
+保存开发本功能时对应的 Galaxea 官方原版：
+
+    vr_teleoperation_whole_body.launch.py
+    R1PROVRTeleop_whole_body.d/
+
+这些文件仅作为不可变基线和历史参考。
+
+官方 Galaxea 文件没有因为本补偿功能被修改或移动。
+
+详细说明：
+
+    docs/OFFICIAL_REFERENCE.md
