@@ -52,11 +52,14 @@ def matrix_quat(m):
     return tuple(v/n for v in q)
 
 
+# Orientation basis conversion remains a proper rotation. Translation uses
+# the robot asset's observed forward convention separately (see map_vector).
 C = [[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
 
 
 def map_vector(v):
-    return tuple(sum(C[i][j] * v[j] for j in range(3)) for i in range(3))
+    # Calibrated against the live Galaxea VrPose stream and FiveAges R1 USD.
+    return (v[2], -v[0], v[1])
 
 
 def pose_tuple(msg):
@@ -76,8 +79,7 @@ class VrTargetBridge(Node):
         self.target_anchor = {name: None for name in ("left", "right", "body")}
         self.last_target = {name: None for name in ("left", "right", "body")}
         self.vr_anchor = None
-        self.enabled = True
-        self.was_engaged = False
+        self.previous_control_mode = None
         self.scales = {
             "left": float(os.getenv("R1PRO_VR_LEFT_POSITION_SCALE", "1.0")),
             "right": float(os.getenv("R1PRO_VR_RIGHT_POSITION_SCALE", "1.0")),
@@ -90,10 +92,19 @@ class VrTargetBridge(Node):
         self.get_logger().info("Ready: left/right controllers drive hand spheres; HMD drives BodyTarget")
 
     def set_target(self, side, msg):
+        pose = pose_tuple(msg)
+        # During startup the controller briefly publishes an identity
+        # placeholder before the first torso_link4 FK result is available.
+        # It is not a physical body pose and must not become the HMD anchor.
+        if side == "body" and math.sqrt(sum(value * value for value in pose[:3])) < 0.2:
+            return
         if self.target_anchor[side] is None:
-            self.target_anchor[side] = pose_tuple(msg)
+            self.target_anchor[side] = pose
             self.last_target[side] = self.target_anchor[side]
-            self.get_logger().info(f"Captured {side} Isaac anchor")
+            self.get_logger().info(
+                f"Captured {side} Isaac anchor at "
+                f"[{pose[0]:.3f}, {pose[1]:.3f}, {pose[2]:.3f}]"
+            )
 
     @staticmethod
     def vr_poses(frame):
@@ -113,7 +124,9 @@ class VrTargetBridge(Node):
     def reanchor(self, vr):
         self.vr_anchor = vr
         self.target_anchor = dict(self.last_target)
-        self.get_logger().info("VR zero pose anchored to current three Isaac targets")
+        self.get_logger().info(
+            "mode 0 VR zero pose anchored to current three Isaac targets"
+        )
 
     def mapped_pose(self, side, current):
         p0, q0 = self.vr_anchor[side]
@@ -121,7 +134,9 @@ class VrTargetBridge(Node):
         delta = map_vector(tuple(p[i] - p0[i] for i in range(3)))
         anchor = self.target_anchor[side]
         position = tuple(anchor[i] + self.scales[side] * delta[i] for i in range(3))
-        r_delta_vr = mat_mul(quat_matrix(q), transpose(quat_matrix(q0)))
+        # Galaxea reports the inverse sense of the desired USD target-frame
+        # delta: pitch-up must rotate the corresponding target axis upward.
+        r_delta_vr = mat_mul(quat_matrix(q0), transpose(quat_matrix(q)))
         r_delta_robot = mat_mul(mat_mul(C, r_delta_vr), transpose(C))
         rotation = mat_mul(r_delta_robot, quat_matrix(anchor[3:]))
         return position + matrix_quat(rotation)
@@ -142,17 +157,25 @@ class VrTargetBridge(Node):
         vr = self.vr_poses(latest)
         if vr is None or not all(self.target_anchor.values()):
             return
-        if latest.get("disengage", False):
-            self.enabled = False
-        engaged = bool(latest.get("engage", False))
-        if engaged and not self.was_engaged:
-            self.enabled = True
-            self.reanchor(vr)
-        self.was_engaged = engaged
-        if self.vr_anchor is None:
-            self.reanchor(vr)
-        if not self.enabled:
+
+        control_mode = int(latest.get("control_mode", -1))
+        previous_mode = self.previous_control_mode
+        self.previous_control_mode = control_mode
+
+        if control_mode != 0:
+            if previous_mode != control_mode:
+                self.get_logger().info(
+                    f"control_mode={control_mode}: targets frozen; VR motion is not accumulated"
+                )
             return
+
+        # Initial mode 0 entry and every nonzero -> 0 transition establish a
+        # fresh clutch origin.  Return without publishing on this frame, so
+        # all motion performed while paused is mathematically discarded.
+        if previous_mode != 0 or self.vr_anchor is None:
+            self.reanchor(vr)
+            return
+
         for side in ("left", "right", "body"):
             if side == "left" and latest.get("left_disconnect", False):
                 continue

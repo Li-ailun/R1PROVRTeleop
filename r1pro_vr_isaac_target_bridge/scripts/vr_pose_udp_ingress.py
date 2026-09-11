@@ -26,6 +26,7 @@ class VrIngress(Node):
                 "right": [list(msg.right_position), list(msg.right_quaternion)],
                 "body": [list(msg.head_position), list(msg.head_quaternion)],
             },
+            "control_mode": int(msg.control_mode),
             "engage": bool(msg.engage_by_operator),
             "disengage": bool(msg.disengage_by_operator),
             "left_disconnect": bool(msg.left_disconnect_pressed),
@@ -55,4 +56,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

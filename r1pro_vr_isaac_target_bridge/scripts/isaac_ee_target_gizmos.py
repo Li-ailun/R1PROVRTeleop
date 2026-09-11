@@ -16,9 +16,23 @@ spec = importlib.util.spec_from_file_location("_frozen_target_gizmos", UPSTREAM)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
+# VrPose is continuous and noisy. Publishing every viewport change at the
+# frozen mouse-gizmo rate repeatedly rebuilds the controller's MoveL reference.
+target_rate_hz = float(os.environ.get("R1PRO_VR_OCS2_TARGET_RATE_HZ", "5.0"))
+if target_rate_hz <= 0.0:
+    raise RuntimeError("R1PRO_VR_OCS2_TARGET_RATE_HZ must be positive")
+module.PUBLISH_PERIOD_S = 1.0 / target_rate_hz
+
 
 class EndEffectorTargetGizmos(module.EndEffectorTargetGizmos):
     """Accept measured-pose sync and external VR target packets on one socket."""
+
+    def __init__(self, stage):
+        super().__init__(stage)
+        carb.log_warn(
+            f"[R1PRO VR TARGET] visual tracking live; "
+            f"OCS2 target sample rate={target_rate_hz:.1f} Hz"
+        )
 
     def _receive_current_poses(self):
         current = {}
@@ -58,4 +72,3 @@ class EndEffectorTargetGizmos(module.EndEffectorTargetGizmos):
             if now - self.last_backlog_warning_time > 2.0:
                 carb.log_warn("[R1PRO VR TARGET] UDP backlog capped")
                 self.last_backlog_warning_time = now
-
