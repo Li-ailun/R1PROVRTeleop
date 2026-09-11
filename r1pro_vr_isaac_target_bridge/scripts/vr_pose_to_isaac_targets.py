@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Map Galaxea VrPose relative motion to three Isaac target prims over UDP."""
+
+import json
+import math
+import os
+import socket
+
+import rclpy
+from geometry_msgs.msg import PoseStamped
+from rclpy.node import Node
+
+
+def mat_mul(a, b):
+    return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def transpose(a):
+    return [list(row) for row in zip(*a)]
+
+
+def quat_matrix(q):
+    x, y, z, w = q
+    n = math.sqrt(x*x + y*y + z*z + w*w)
+    x, y, z, w = x/n, y/n, z/n, w/n
+    return [
+        [1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)],
+        [2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)],
+        [2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)],
+    ]
+
+
+def matrix_quat(m):
+    trace = m[0][0] + m[1][1] + m[2][2]
+    if trace > 0:
+        s = math.sqrt(trace + 1.0) * 2
+        q = ((m[2][1]-m[1][2])/s, (m[0][2]-m[2][0])/s,
+             (m[1][0]-m[0][1])/s, 0.25*s)
+    elif m[0][0] > m[1][1] and m[0][0] > m[2][2]:
+        s = math.sqrt(1.0 + m[0][0]-m[1][1]-m[2][2]) * 2
+        q = (0.25*s, (m[0][1]+m[1][0])/s, (m[0][2]+m[2][0])/s,
+             (m[2][1]-m[1][2])/s)
+    elif m[1][1] > m[2][2]:
+        s = math.sqrt(1.0 + m[1][1]-m[0][0]-m[2][2]) * 2
+        q = ((m[0][1]+m[1][0])/s, 0.25*s, (m[1][2]+m[2][1])/s,
+             (m[0][2]-m[2][0])/s)
+    else:
+        s = math.sqrt(1.0 + m[2][2]-m[0][0]-m[1][1]) * 2
+        q = ((m[0][2]+m[2][0])/s, (m[1][2]+m[2][1])/s, 0.25*s,
+             (m[1][0]-m[0][1])/s)
+    n = math.sqrt(sum(v*v for v in q))
+    return tuple(v/n for v in q)
+
+
+C = [[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+
+
+def map_vector(v):
+    return tuple(sum(C[i][j] * v[j] for j in range(3)) for i in range(3))
+
+
+def pose_tuple(msg):
+    p, q = msg.pose.position, msg.pose.orientation
+    return (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+
+
+class VrTargetBridge(Node):
+    def __init__(self):
+        super().__init__("r1pro_vr_isaac_target_bridge")
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.destination = ("127.0.0.1", int(os.getenv("R1PRO_VR_TARGET_UDP_PORT", "49152")))
+        self.frame_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.frame_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.frame_socket.bind(("127.0.0.1", int(os.getenv("R1PRO_VR_FRAME_UDP_PORT", "49156"))))
+        self.frame_socket.setblocking(False)
+        self.target_anchor = {name: None for name in ("left", "right", "body")}
+        self.last_target = {name: None for name in ("left", "right", "body")}
+        self.vr_anchor = None
+        self.enabled = True
+        self.was_engaged = False
+        self.scales = {
+            "left": float(os.getenv("R1PRO_VR_LEFT_POSITION_SCALE", "1.0")),
+            "right": float(os.getenv("R1PRO_VR_RIGHT_POSITION_SCALE", "1.0")),
+            "body": float(os.getenv("R1PRO_VR_HEAD_POSITION_SCALE", "1.0")),
+        }
+        self.create_subscription(PoseStamped, "/left_current_pose", lambda m: self.set_target("left", m), 10)
+        self.create_subscription(PoseStamped, "/right_current_pose", lambda m: self.set_target("right", m), 10)
+        self.create_subscription(PoseStamped, "/body_current_pose", lambda m: self.set_target("body", m), 10)
+        self.create_timer(0.005, self.receive_vr)
+        self.get_logger().info("Ready: left/right controllers drive hand spheres; HMD drives BodyTarget")
+
+    def set_target(self, side, msg):
+        if self.target_anchor[side] is None:
+            self.target_anchor[side] = pose_tuple(msg)
+            self.last_target[side] = self.target_anchor[side]
+            self.get_logger().info(f"Captured {side} Isaac anchor")
+
+    @staticmethod
+    def vr_poses(frame):
+        values = frame.get("poses", {})
+        result = {}
+        for side in ("left", "right", "body"):
+            if side not in values or len(values[side]) != 2:
+                return None
+            p, q = values[side]
+            if len(p) != 3 or len(q) != 4 or not all(math.isfinite(float(x)) for x in list(p)+list(q)):
+                return None
+            if math.sqrt(sum(float(x)*float(x) for x in q)) < 1.0e-6:
+                return None
+            result[side] = (tuple(float(x) for x in p), tuple(float(x) for x in q))
+        return result
+
+    def reanchor(self, vr):
+        self.vr_anchor = vr
+        self.target_anchor = dict(self.last_target)
+        self.get_logger().info("VR zero pose anchored to current three Isaac targets")
+
+    def mapped_pose(self, side, current):
+        p0, q0 = self.vr_anchor[side]
+        p, q = current
+        delta = map_vector(tuple(p[i] - p0[i] for i in range(3)))
+        anchor = self.target_anchor[side]
+        position = tuple(anchor[i] + self.scales[side] * delta[i] for i in range(3))
+        r_delta_vr = mat_mul(quat_matrix(q), transpose(quat_matrix(q0)))
+        r_delta_robot = mat_mul(mat_mul(C, r_delta_vr), transpose(C))
+        rotation = mat_mul(r_delta_robot, quat_matrix(anchor[3:]))
+        return position + matrix_quat(rotation)
+
+    def receive_vr(self):
+        latest = None
+        while True:
+            try:
+                payload, _ = self.frame_socket.recvfrom(8192)
+            except BlockingIOError:
+                break
+            try:
+                latest = json.loads(payload.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+        if latest is None:
+            return
+        vr = self.vr_poses(latest)
+        if vr is None or not all(self.target_anchor.values()):
+            return
+        if latest.get("disengage", False):
+            self.enabled = False
+        engaged = bool(latest.get("engage", False))
+        if engaged and not self.was_engaged:
+            self.enabled = True
+            self.reanchor(vr)
+        self.was_engaged = engaged
+        if self.vr_anchor is None:
+            self.reanchor(vr)
+        if not self.enabled:
+            return
+        for side in ("left", "right", "body"):
+            if side == "left" and latest.get("left_disconnect", False):
+                continue
+            if side == "right" and latest.get("right_disconnect", False):
+                continue
+            pose = self.mapped_pose(side, vr[side])
+            self.last_target[side] = pose
+            packet = json.dumps({"kind": "vr_target", "side": side,
+                                 "pose": pose}, separators=(",", ":"))
+            self.sock.sendto(packet.encode("utf-8"), self.destination)
+
+    def destroy_node(self):
+        self.frame_socket.close()
+        self.sock.close()
+        super().destroy_node()
+
+
+def main():
+    rclpy.init()
+    node = VrTargetBridge()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
