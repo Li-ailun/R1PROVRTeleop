@@ -1,0 +1,29 @@
+Feature:
+R1 Pro real-robot VR compensated teleoperation
+
+Robot-side working directory:
+    /home/nvidia/r1pro_vr_teleop/
+
+Robot-side official Galaxea installation:
+    /home/nvidia/galaxea/
+
+Important:
+    Official Galaxea files were kept unchanged.
+    The custom implementation was stored separately under:
+        /home/nvidia/r1pro_vr_teleop/
+
+Local source backup:
+    /home/lixiang/PROJECT/R1PROVRTeleop/orin_backup_20260830_201158/
+
+Final local archive:
+    /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_real_robot_vr_compensated_teleop/
+
+Main feature:
+    VR mode 2 -> mode 0 torso continuity compensation.
+
+Core equation:
+    offset = torso_feedback - first_official_target
+    corrected = official + offset
+
+Archive date:
+    2026-09-11

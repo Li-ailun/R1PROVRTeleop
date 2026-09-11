@@ -1,0 +1,34 @@
+R1 Pro VR teleoperation Orin backup
+
+Backup time:
+20260830_201158
+
+Robot:
+nvidia@192.168.123.150
+
+Main custom source:
+/home/nvidia/r1pro_vr_teleop/
+
+Current main selector:
+/home/nvidia/r1pro_vr_teleop/r1pro_whole_body_mode_selector.py
+
+Standalone validated bridge:
+/home/nvidia/r1pro_vr_teleop/torso/r1pro_torso_resume_offset_bridge.py
+
+Custom selector session:
+/home/nvidia/r1pro_vr_teleop/sessions/R1PROVRTeleop_whole_body_selector.d/
+
+Mode semantics:
+1 = Original Galaxea whole-body teleoperation
+2 = Torso resume-offset compensated whole-body teleoperation
+
+Compensation:
+ordinary mode2 -> mode0:
+    offset = torso_feedback - first_official_target
+    corrected = official + offset
+
+need_reset_to_init=true:
+    no compensation
+    official arm + torso reset is passed through
+
+Official Galaxea files were restored to original state.

@@ -1,0 +1,15 @@
+session_name: mobiman
+start_directory: ${START_DIR}/modules/mobiman
+windows:
+- window_name: mobiman_chassis|mobiman_gripper|mobiman_r1pro_joint_tracker
+  layout: even-horizontal
+  panes:
+  - shell_command:
+      - sleep 10
+      - ./start_mobiman_r1pro_chassis.sh
+  - shell_command:
+      - sleep 10
+      - ./start_mobiman_r1_gripper_controller.sh R1PRO
+  - shell_command:
+      - sleep 10
+      - ./start_mobiman_r1pro_joint_pid.sh slow enable_torso

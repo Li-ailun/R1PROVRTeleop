@@ -1,0 +1,12 @@
+session_name: system
+start_directory: ${START_DIR}/modules/system
+windows:
+- window_name: system_monitor
+  layout: even-horizontal
+  panes:
+  - shell_command:
+      - sleep 2
+      - ./start_system_manager.sh
+  - shell_command:
+      - sleep 2
+      - ./start_robot_monitor.sh
