@@ -1,0 +1,41 @@
+# Exact local USD layer closure of the Isaac Sim R1 Pro entry stage.
+# Root: vendor/robot_usds/humanoid/Galaxea_R1/env_r1pro/empty.usd
+# Audited with Pixar UsdUtils.ComputeAllDependencies under Isaac Sim 5.1.
+
+vendor/robot_usds/grippers/Galaxea_G1/Galaxea_G1_Left.usd
+vendor/robot_usds/grippers/Galaxea_G1/Galaxea_G1_Right.usd
+vendor/robot_usds/grippers/Galaxea_G1/camera_stand.usd
+vendor/robot_usds/grippers/Galaxea_G1/configuration/Galaxea_G1_base.usd
+vendor/robot_usds/grippers/Galaxea_G1/configuration/Galaxea_G1_physics.usd
+vendor/robot_usds/grippers/Galaxea_G1/configuration/Galaxea_G1_robot.usd
+vendor/robot_usds/grippers/Galaxea_G1/configuration/Galaxea_G1_sensor.usd
+vendor/robot_usds/grippers/Galaxea_G1/configuration/left_physics.usd
+vendor/robot_usds/grippers/Galaxea_G1/configuration/right_physics.usd
+vendor/robot_usds/humanoid/Galaxea_R1/Galaxea_R1_Pro.usd
+vendor/robot_usds/humanoid/Galaxea_R1/components/A2_Arm/A2_Arm.usd
+vendor/robot_usds/humanoid/Galaxea_R1/components/A2_Arm/configuration/A2_Arm_EE_Left_Galaxea_G1_Left.usd
+vendor/robot_usds/humanoid/Galaxea_R1/components/A2_Arm/configuration/A2_Arm_EE_Right_Galaxea_G1_Right.usd
+vendor/robot_usds/humanoid/Galaxea_R1/components/A2_Arm/configuration/A2_Arm_base.usd
+vendor/robot_usds/humanoid/Galaxea_R1/components/A2_Arm/configuration/A2_Arm_physics.usd
+vendor/robot_usds/humanoid/Galaxea_R1/components/A2_Arm/configuration/A2_Arm_robot.usd
+vendor/robot_usds/humanoid/Galaxea_R1/components/A2_Arm/configuration/A2_Arm_sensor.usd
+vendor/robot_usds/humanoid/Galaxea_R1/configuration/Galaxea_R1_Pro_Arms_A2_Arm.usd
+vendor/robot_usds/humanoid/Galaxea_R1/configuration/Galaxea_R1_base.usd
+vendor/robot_usds/humanoid/Galaxea_R1/configuration/Galaxea_R1_physics.usd
+vendor/robot_usds/humanoid/Galaxea_R1/configuration/Galaxea_R1_robot.usd
+vendor/robot_usds/humanoid/Galaxea_R1/configuration/Galaxea_R1_sensor.usd
+vendor/robot_usds/humanoid/Galaxea_R1/env_r1pro/empty.usd
+vendor/robot_usds/mobile_base/steering_wheel_controller.usd
+vendor/robot_usds/sensors/d435.usd
+
+# External environment payload and its local Grid asset closure.
+vendor/environment/fiveages_env/background/Grid/default_environment.usd
+vendor/environment/fiveages_env/background/Grid/gridroom_black.usd
+vendor/environment/fiveages_env/background/Grid/gridroom_curved.usd
+vendor/environment/fiveages_env/background/Grid/Materials/Textures/Wireframe_basecolor.png
+vendor/environment/fiveages_env/background/Grid/Materials/Textures/Wireframe_blue.png
+vendor/environment/fiveages_env/background/Grid/Materials/Textures/WireframeBlur_basecolor.png
+vendor/environment/fiveages_env/background/Grid/Materials/Textures/WireframeBlur_basecolor_invert.png
+vendor/environment/fiveages_env/background/Grid/Materials/Textures/WireframeBlur_blue.png
+vendor/environment/fiveages_env/background/Grid/Materials/Textures/radialFalloffGrid_v02.png
+vendor/environment/fiveages_env/background/Grid/Materials/Textures/radialGrid_clrmap_50.png

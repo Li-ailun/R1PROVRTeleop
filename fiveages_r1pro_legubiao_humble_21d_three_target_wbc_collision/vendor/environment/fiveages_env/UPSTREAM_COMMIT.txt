@@ -1,0 +1,2 @@
+upstream=https://github.com/fiveages-sim/fiveages-env-usds.git
+commit=7c730aa800fc418d4feb6547b5980a13e562bbf5

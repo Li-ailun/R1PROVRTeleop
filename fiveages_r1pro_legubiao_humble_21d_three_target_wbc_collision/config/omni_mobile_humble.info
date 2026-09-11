@@ -1,0 +1,453 @@
+; robot model meta-information
+model_information {
+  manipulatorModelType     4      // 4: holonomic base (body-frame vx, vy, yaw rate) + arm joints
+
+  ; motion joints in the URDF to consider fixed
+  removeJoints {
+    [0]  "steer_joint1"
+    [1]  "steer_joint2"
+    [2]  "steer_joint3"
+    [3]  "wheel_joint1"
+    [4]  "wheel_joint2"
+    [5]  "wheel_joint3"
+
+    [6]  "left_gripper_joint"
+    [7]  "left_gripper_joint2"
+    [8]  "right_gripper_joint"
+    [9]  "right_gripper_joint2"
+  }
+
+  ; base frame of the robot (from URDF)
+  baseFrame                       "base_link"
+  ; end-effector frame of the robot (from URDF)
+  eeFrame                         "left_gripper_center"
+  eeFrame1                        "right_gripper_center"
+}
+
+model_settings
+{
+  usePreComputation               true
+  recompileLibraries              false
+}
+
+; DDP settings
+ddp
+{
+  algorithm                       SLQ
+
+  nThreads                        3
+  threadPriority                  50
+
+  maxNumIterations                1
+  minRelCost                      0.1
+  constraintTolerance             1e-3
+
+  displayInfo                     false
+  displayShortSummary             false
+  checkNumericalStability         false
+  debugPrintRollout               false
+  debugCaching                    false
+
+  AbsTolODE                       1e-5
+  RelTolODE                       1e-3
+  maxNumStepsPerSecond            100000
+  timeStep                        1e-3
+  backwardPassIntegratorType      ODE45
+
+  constraintPenaltyInitialValue   20.0
+  constraintPenaltyIncreaseRate   2.0
+
+  preComputeRiccatiTerms          true
+
+  useFeedbackPolicy               false
+
+  strategy                        LINE_SEARCH
+  lineSearch
+  {
+    minStepLength                 1e-2
+    maxStepLength                 1.0
+    hessianCorrectionStrategy     DIAGONAL_SHIFT
+    hessianCorrectionMultiple     1e-3
+  }
+}
+
+; Rollout settings
+rollout
+{
+  AbsTolODE                       1e-5
+  RelTolODE                       1e-3
+  timeStep                        1e-2
+  integratorType                  ODE45
+  maxNumStepsPerSecond            100000
+  checkNumericalStability         false
+}
+
+; MPC settings
+mpc
+{
+  timeHorizon                     1.0   ; [s]
+  solutionTimeWindow              0.2   ; [s]
+  coldStart                       false
+
+  debugPrint                      false
+
+  mpcDesiredFrequency             100   ; [Hz]
+  mrtDesiredFrequency             500   ; [Hz]
+}
+
+; initial state
+initialState
+{
+  ; initial state for the different types of arm base DOFs
+  base
+  {
+    omniWheelBasedMobileManipulator
+    {
+      (0,0)  0.0  ; position x in odom frame
+      (1,0)  0.0  ; position y
+      (2,0)  0.0  ; heading
+    }
+  }
+
+  ; initial state for the arm DOFs
+  arm
+  {
+    (0,0)   0.0      ; torso_joint1
+    (1,0)   0.0      ; torso_joint2
+    (2,0)   0.0      ; torso_joint3
+    (3,0)   0.0      ; torso_joint4
+    (4,0)   0.0      ; left_arm_joint1
+    (5,0)   0.0      ; left_arm_joint2
+    (6,0)   0.0      ; left_arm_joint3
+    (7,0)   0.0      ; left_arm_joint4
+    (8,0)   0.0      ; left_arm_joint5
+    (9,0)   0.0      ; left_arm_joint6
+    (10,0)  0.0      ; left_arm_joint7
+    (11,0)  0.0      ; right_arm_joint1
+    (12,0)  0.0      ; right_arm_joint2
+    (13,0)  0.0      ; right_arm_joint3
+    (14,0)  0.0      ; right_arm_joint4
+    (15,0)  0.0      ; right_arm_joint5
+    (16,0)  0.0      ; right_arm_joint6
+    (17,0)  0.0      ; right_arm_joint7
+  }
+}
+
+; Nominal upper-body posture regularization. The three mobile-base states are
+; deliberately omitted (and therefore have zero weight): whole-body OCS2 may
+; still translate/rotate the base to satisfy the dual end-effector targets.
+; These weights counter the joint-limit barrier's redundant null-space motion
+; at the all-zero R1 Pro home pose without disabling joint-limit protection.
+postureCost
+{
+  ; Match the validated 18D upper-body optimization: no extra nominal-posture
+  ; objective.  Waist/arms are selected by EE, body-relative, input and joint
+  ; constraints exactly as in the fixed-base controller.
+  activate false
+  Q
+  {
+    arm
+    {
+      ; Keep only a light null-space anchor on the waist.  The previous 0.50
+      ; weights made the mobile optimizer keep the torso visually upright and
+      ; send most Cartesian correction to the delayed swerve base.
+      (0,0)    0.03  ; torso_joint1
+      (1,1)    0.03  ; torso_joint2
+      (2,2)    0.03  ; torso_joint3
+      (3,3)    0.03  ; torso_joint4
+      (4,4)    0.60  ; left_arm_joint1
+      (5,5)    0.60  ; left_arm_joint2
+      (6,6)    0.60  ; left_arm_joint3
+      (7,7)    0.60  ; left_arm_joint4
+      (8,8)    0.60  ; left_arm_joint5
+      (9,9)    0.60  ; left_arm_joint6
+      (10,10)  0.60  ; left_arm_joint7
+      (11,11)  0.60  ; right_arm_joint1
+      (12,12)  0.60  ; right_arm_joint2
+      (13,13)  0.60  ; right_arm_joint3
+      (14,14)  0.60  ; right_arm_joint4
+      (15,15)  0.60  ; right_arm_joint5
+      (16,16)  0.60  ; right_arm_joint6
+      (17,17)  0.60  ; right_arm_joint7
+    }
+  }
+}
+
+; Legacy WaistLiftingPlaner reference is disabled. BODY_TRACKING supplies the
+; explicit torso_link4 Cartesian task for the 21D controller.
+waistReference
+{
+  activate false
+  weights
+  {
+    (0,0)  1.0  ; torso_joint1
+    (1,0)  1.0  ; torso_joint2
+    (2,0)  1.0  ; torso_joint3
+  }
+}
+
+inputCost
+{
+  ; control weight matrix
+  R
+  {
+    ; input costs for the different types of arm base DOFs
+    base
+    {
+      defaultManipulator
+      {
+      }
+
+      floatingArmManipulator
+      {
+      }
+
+      fullyActuatedFloatingArmManipulator
+      {
+        scaling 1e-2
+        (0,0)  5.0  ; position x
+        (1,1)  5.0  ; position y
+        (2,2)  5.0  ; position z
+        (3,3)  5.0  ; euler angle z
+        (4,4)  5.0  ; euler angle y
+        (5,5)  5.0  ; euler angle x
+      }
+
+      omniWheelBasedMobileManipulator
+      {
+        scaling 1e-2
+        ; The physical FiveAges swerve plant contains steering lag.  These
+        ; weights keep OCS2 out of repeated velocity saturation near a target.
+        (0,0)  20.0 ; body-frame forward velocity
+        (1,1)  20.0 ; body-frame lateral velocity
+        (2,2)  30.0 ; yaw rate
+      }
+    }
+
+    ; input costs for the arm DOFs
+    arm
+    {
+      scaling 1e-3
+
+         (0,0)   1.0       ; torso_joint1
+         (1,1)   1.0       ; torso_joint2
+         (2,2)   1.0       ; torso_joint3
+         (3,3)   1.0       ; torso_joint4
+         (4,4)   0.11        ; left_arm_joint1
+         (5,5)   0.11        ; left_arm_joint2
+         (6,6)   0.11        ; left_arm_joint3
+         (7,7)   0.11        ; left_arm_joint4
+         (8,8)   0.11        ; left_arm_joint5
+         (9,9)   0.11        ; left_arm_joint6
+         (10,10)   0.11       ; left_arm_joint7
+         (11,11)   0.11       ; right_arm_joint1
+         (12,12)   0.11       ; right_arm_joint2
+         (13,13)   0.11       ; right_arm_joint3
+         (14,14)   0.11       ; right_arm_joint4
+         (15,15)   0.11       ; right_arm_joint5
+         (16,16)   0.11       ; right_arm_joint6
+         (17,17)   0.11       ; right_arm_joint7
+    }
+  }
+}
+
+endEffector
+{
+  ; end effector quadratic penalty scaling
+  dualArmMode      true
+  leftArm
+    {
+      muPosition      10.0
+      muOrientation    5.0
+    }
+
+    ; 右臂特定配置
+  rightArm
+    {
+      muPosition      10.0
+      muOrientation    5.0
+    }
+}
+
+finalEndEffector
+{
+  dualArmMode      true
+  leftArm
+    {
+      muPosition      10.0
+      muOrientation    5.0
+    }
+
+    ; 右臂特定配置
+  rightArm
+    {
+      muPosition      10.0
+      muOrientation    5.0
+    }
+}
+
+bodyRelative
+{
+  activate                   false
+  bodyLinkName               "torso_link4"
+  rollTolerance              0.1
+  pitchTolerance             0.1
+  ; Non-zero posture target: preserve strong stabilization around a modest
+  ; forward pitch instead of weakening an upright (zero-pitch) objective.
+  targetRoll                 0.0
+  ; R1 Pro/Pinocchio convention: negative Y pitch bends torso_link4 forward.
+  targetPitch               -0.15
+  muRoll                     5.0
+  muPitch                    5.0
+  ; Exact FiveAges R1 Pro fixed_base.info upper-body values.
+  muPositionX                1.0
+  muPositionY                1.0
+}
+
+bodyTracking
+{
+  activate       true
+  bodyLinkName   "torso_link4"
+  muPosition     10.0
+  muOrientation  5.0
+}
+
+selfCollision
+{
+  ; activate self-collision constraint
+  activate  false
+
+  ; TODO: Replace the collision meshes of the arm with primitive shapes.
+}
+
+; Only applied for arm joints: limits parsed from URDF
+jointPositionLimits
+{
+  ; activate constraint
+  activate  true
+
+  ; relaxed log barrier mu
+  mu      0.001
+
+  ; relaxed log barrier delta
+  delta   1e-3
+}
+
+jointVelocityLimits
+{
+  ; relaxed log barrier mu
+  mu      0.01
+
+  ; relaxed log barrier delta
+  delta   1e-3
+
+  lowerBound
+  {
+    ; velocity limits for the different types of arm base DOFs
+    base
+    {
+      defaultManipulator
+      {
+      }
+
+      floatingArmManipulator
+      {
+      }
+
+      fullyActuatedFloatingArmManipulator
+      {
+        (0,0)  -0.5  ; linear velocity x
+        (1,0)  -0.1  ; linear velocity y
+        (2,0)  -0.1  ; linear velocity z
+        (3,0)  -0.3  ; euler angle velocity z
+        (4,0)  -0.3  ; euler angle velocity y
+        (5,0)  -0.3  ; euler angle velocity x
+      }
+
+      omniWheelBasedMobileManipulator
+      {
+        (0,0)  -0.20 ; body-frame forward velocity [m/s]
+        (1,0)  -0.20 ; body-frame lateral velocity [m/s]
+        (2,0)  -0.30 ; yaw rate [rad/s]
+      }
+    }
+
+    ; velocity limits for the arm DOFs
+    arm
+    {
+        (0,0)  -1.0         ; torso_joint1 [rad/s]
+        (1,0)  -1.0         ; torso_joint2 [rad/s]
+        (2,0)  -1.0	        ; torso_joint3 [rad/s]
+        (3,0)  -1.0	        ; torso_joint4 [rad/s]
+        (4,0)  -2.1	    ; left_arm_joint1 [rad/s]
+        (5,0)  -2.1	    ; left_arm_joint2 [rad/s]
+        (6,0)  -2.1	    ; left_arm_joint3 [rad/s]
+        (7,0)  -2.1	    ; left_arm_joint4 [rad/s]
+        (8,0)  -2.1	    ; left_arm_joint5 [rad/s]
+        (9,0)  -2.1	    ; left_arm_joint6 [rad/s]
+        (10,0)  -2.1	    ; right_arm_joint1 [rad/s]
+        (11,0)  -2.1	    ; right_arm_joint2 [rad/s]
+        (12,0)  -2.1	    ; right_arm_joint3 [rad/s]
+        (13,0)  -2.1	    ; right_arm_joint4 [rad/s]
+        (14,0)  -2.1	    ; right_arm_joint5 [rad/s]
+        (15,0)  -2.1	    ; right_arm_joint6 [rad/s]
+        (16,0)  -2.1	    ; right_arm_joint5 [rad/s]
+        (17,0)  -2.1	    ; right_arm_joint6 [rad/s]
+    }
+  }
+
+  upperBound
+  {
+    ; velocity limits for the different types of arm base DOFs
+    base
+    {
+      defaultManipulator
+      {
+      }
+
+      floatingArmManipulator
+      {
+      }
+
+      fullyActuatedFloatingArmManipulator
+      {
+        (0,0)  0.1  ; linear velocity x
+        (1,0)  0.1  ; linear velocity y
+        (2,0)  0.1  ; linear velocity z
+        (3,0)  0.3  ; euler angle velocity z
+        (4,0)  0.3  ; euler angle velocity y
+        (5,0)  0.3  ; euler angle velocity x
+      }
+
+      omniWheelBasedMobileManipulator
+      {
+        (0,0)  0.20 ; body-frame forward velocity [m/s]
+        (1,0)  0.20 ; body-frame lateral velocity [m/s]
+        (2,0)  0.30 ; yaw rate [rad/s]
+      }
+    }
+
+    ; velocity limits for the arm DOFs
+    arm
+    {
+        (0,0)  1.0          ; torso_joint1 [m/s]
+        (1,0)  1.0          ; torso_joint2 [rad/s]
+        (2,0)  1.0	        ; torso_joint3 [rad/s]
+        (3,0)  1.0	        ; torso_joint4 [rad/s]
+        (4,0)  2.1	    ; left_arm_joint1 [rad/s]
+        (5,0)  2.1	    ; left_arm_joint2 [rad/s]
+        (6,0)  2.1	    ; left_arm_joint3 [rad/s]
+        (7,0)  2.1	    ; left_arm_joint4 [rad/s]
+        (8,0)  2.1	    ; left_arm_joint5 [rad/s]
+        (9,0)  2.1	    ; left_arm_joint6 [rad/s]
+        (10,0)  2.1	    ; right_arm_joint1 [rad/s]
+        (11,0)  2.1	    ; right_arm_joint2 [rad/s]
+        (12,0)  2.1	    ; right_arm_joint3 [rad/s]
+        (13,0)  2.1	    ; right_arm_joint4 [rad/s]
+        (14,0)  2.1	    ; right_arm_joint5 [rad/s]
+        (15,0)  2.1	    ; right_arm_joint6 [rad/s]
+        (16,0)  2.1	    ; right_arm_joint5 [rad/s]
+        (17,0)  2.1	    ; right_arm_joint6 [rad/s]
+    }
+  }
+}
