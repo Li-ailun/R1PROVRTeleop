@@ -233,3 +233,55 @@ CMakeFiles/
 /fiveages_r1pro_legubiao_humble_*/build.copied_baseline/
 /fiveages_r1pro_legubiao_humble_*/ros_ws/install.copied_baseline/
 /fiveages_r1pro_legubiao_humble_*/backups/
+
+# ============================================================
+# R1PROVRTeleop model / generated-file policy
+# 2026-09-11
+# ============================================================
+
+# ------------------------------------------------------------
+# Model assets
+#
+# Canonical model asset root:
+#   fiveages_r1pro_legubiao_humble_21d_three_target_wbc/vendor/
+#
+# 18D keeps only symlinks to the canonical model root.
+# 21D dual loads models from the canonical model root.
+# Collision keeps its local models locally, but does not upload them.
+# ------------------------------------------------------------
+
+/fiveages_r1pro_legubiao_humble_21d_dual_target_wbc/vendor/robot_usds/
+/fiveages_r1pro_legubiao_humble_21d_dual_target_wbc/vendor/robot_descriptions/
+/fiveages_r1pro_legubiao_humble_21d_dual_target_wbc/vendor/environment/
+
+/fiveages_r1pro_legubiao_humble_21d_three_target_wbc_collision/vendor/robot_usds/
+/fiveages_r1pro_legubiao_humble_21d_three_target_wbc_collision/vendor/robot_descriptions/
+/fiveages_r1pro_legubiao_humble_21d_three_target_wbc_collision/vendor/environment/
+
+# ------------------------------------------------------------
+# Generated build artifacts
+# ------------------------------------------------------------
+
+/fiveages_r1pro_legubiao_humble_*/ros_ws/build/
+/fiveages_r1pro_legubiao_humble_*/ros_ws/install/
+/fiveages_r1pro_legubiao_humble_*/ros_ws/log/
+
+/fiveages_r1pro_legubiao_humble_*/build/
+/fiveages_r1pro_legubiao_humble_*/install/
+/fiveages_r1pro_legubiao_humble_*/log/
+/fiveages_r1pro_legubiao_humble_*/logs/
+/fiveages_r1pro_legubiao_humble_*/cache/
+
+/fiveages_r1pro_legubiao_humble_*/build.copied_baseline/
+/fiveages_r1pro_legubiao_humble_*/ros_ws/install.copied_baseline/
+/fiveages_r1pro_legubiao_humble_*/backups/
+
+**/__pycache__/
+*.pyc
+*.pyo
+
+# Runtime / recorded data
+*.bag
+*.db3
+*.mcap
+*.mp4

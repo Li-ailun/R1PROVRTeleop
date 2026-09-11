@@ -12,7 +12,8 @@ source "$R1PRO_MOBILE_ROOT/config/experiment.env"
 
 export R1PRO_MOBILE_ROOT
 export R1PRO_BASELINE_ROOT
-export R1PRO_SHARED_USD="$R1PRO_BASELINE_ROOT/$R1PRO_SHARED_USD_REL"
+export R1PRO_MODEL_ROOT
+export R1PRO_SHARED_USD="$R1PRO_MODEL_ROOT/$R1PRO_SHARED_USD_REL"
 export ROS_DOMAIN_ID
 export ROS_LOCALHOST_ONLY
 
@@ -36,6 +37,6 @@ mkdir -p "$ROS_LOG_DIR"
 
 echo "[INFO] Mobile experiment: $R1PRO_MOBILE_ROOT"
 echo "[INFO] Baseline underlay:  $R1PRO_BASELINE_ROOT"
+echo "[INFO] Model asset root:   $R1PRO_MODEL_ROOT"
 echo "[INFO] Shared USD:         $R1PRO_SHARED_USD"
 echo "[INFO] ROS domain:         $ROS_DOMAIN_ID (localhost only: $ROS_LOCALHOST_ONLY)"
-

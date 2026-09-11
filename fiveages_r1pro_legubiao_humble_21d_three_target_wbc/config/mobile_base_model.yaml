@@ -46,7 +46,7 @@ pinocchio:
 
 fiveages_swerve_adapter:
   source: vendor/robot_usds/humanoid/Galaxea_R1/steering_wheel_controller.py
-  source_root: ${R1PRO_BASELINE_ROOT}
+  source_root: ${R1PRO_MODEL_ROOT}
   command: [base_vx, base_vy, base_omega]
   steering_joints: [steer_joint1, steer_joint2, steer_joint3]
   driving_joints: [wheel_joint1, wheel_joint2, wheel_joint3]

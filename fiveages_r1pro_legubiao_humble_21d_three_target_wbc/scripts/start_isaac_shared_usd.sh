@@ -6,8 +6,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/config/experiment.env"
 
 ISAAC_PYTHON="${ISAAC_PYTHON:-/home/lixiang/miniconda3/envs/isaaclab/bin/python}"
-BASELINE_RUNTIME="$R1PRO_BASELINE_ROOT/scripts/isaac_r1pro_runtime.py"
-STAGE="$R1PRO_BASELINE_ROOT/$R1PRO_SHARED_USD_REL"
+BASELINE_RUNTIME="$ROOT/scripts/isaac_r1pro_runtime.py"
+STAGE="$R1PRO_MODEL_ROOT/$R1PRO_SHARED_USD_REL"
 
 for required in "$ISAAC_PYTHON" "$BASELINE_RUNTIME" "$STAGE"; do
   if [[ ! -e "$required" ]]; then
@@ -40,4 +40,3 @@ echo "[INFO] Runtime implementation: $BASELINE_RUNTIME"
 echo "[WARN] This launcher does not yet enable the 21D mobile OCS2 controller."
 
 exec "$ISAAC_PYTHON" "$BASELINE_RUNTIME"
-
