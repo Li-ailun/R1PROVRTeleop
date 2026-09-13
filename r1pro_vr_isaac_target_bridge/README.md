@@ -40,4 +40,4 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_isaac_target_bridge
 
 默认采用 `VrPose` 四元数顺序 `x,y,z,w`。平移映射已按本次实测修正为 `robot=[vr_z,-vr_x,vr_y]`；姿态使用 Galaxea 相对旋转的逆增量，再变换到 Isaac 坐标系。比例可在 `config/bridge.env` 中修改。
 
-目标球在 Isaac 中持续跟随 VR；发送给 OCS2 的三目标默认按 5 Hz 采样保持，避免高频 VR 抖动持续重建控制器的 2 秒 MoveL 参考。该频率可通过 `R1PRO_VR_OCS2_TARGET_RATE_HZ` 调整。
+目标球在 Isaac 中持续跟随 VR；三目标默认以 20 Hz 发送给控制器的即时 `Pose` 入口。该入口不会为每一帧重新建立 2 秒 MoveL，因此适用于 mode 0 连续遥操作。频率可通过 `R1PRO_VR_OCS2_TARGET_RATE_HZ` 调整。
