@@ -27,3 +27,14 @@ Core equation:
 
 Archive date:
     2026-09-11
+
+NOTE:
+The historical source directory
+/home/lixiang/PROJECT/R1PROVRTeleop/orin_backup_20260830_201158/
+was removed after byte-level content verification.
+
+Its effective source files are preserved under:
+../orin_runtime_snapshot/
+
+The only files unique to the removed directory were Python __pycache__/*.pyc
+compiled caches; their corresponding .py source files are preserved.
