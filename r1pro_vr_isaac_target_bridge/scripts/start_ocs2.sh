@@ -25,11 +25,10 @@ R1PRO_TARGET_ISAAC_UDP_PORT=49152 \
   python3 "$ROOT/scripts/isaac_target_ros_stream_bridge.py" &
 STREAM_BRIDGE_PID=$!
 
-# start_ocs2_mobile.sh also starts its frozen MoveL bridge. Keep that process
-# alive for an unmodified baseline launch, but isolate both of its UDP ends so
-# it cannot receive VR targets or compete with the streaming bridge.
-export R1PRO_TARGET_ROS_UDP_PORT=49158
-export R1PRO_TARGET_ISAAC_UDP_PORT=49159
+# The module-local streaming bridge is the sole target owner in VR mode.  It
+# accepts both VR-driven and mouse-driven Isaac sphere updates, then publishes
+# immediate Pose targets to OCS2.  Do not start the baseline Path/MoveL bridge.
+export R1PRO_DISABLE_TARGET_BRIDGE=true
 cleanup() {
   kill -INT "$STREAM_BRIDGE_PID" 2>/dev/null || true
   wait "$STREAM_BRIDGE_PID" 2>/dev/null || true

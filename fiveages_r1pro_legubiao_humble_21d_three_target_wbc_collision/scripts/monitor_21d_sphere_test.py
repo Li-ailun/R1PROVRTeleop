@@ -44,6 +44,10 @@ class WholeBodyMonitor(Node):
             "base_yaw": 0.0,
             "torso": 0.0,
             "torso_joints": [0.0] * 4,
+            "torso_joint2_min": float("inf"),
+            "torso_joint2_max": float("-inf"),
+            "torso_joint3_min": float("inf"),
+            "torso_joint3_max": float("-inf"),
             "left": 0.0,
             "right": 0.0,
             "left_position_error": 0.0,
@@ -136,6 +140,11 @@ class WholeBodyMonitor(Node):
             return [0.0] * len(names)
         return [self.joints[name] - self.initial_joints[name] for name in names]
 
+    def joint_positions(self, names):
+        if not all(name in self.joints for name in names):
+            return [0.0] * len(names)
+        return [self.joints[name] for name in names]
+
     def tracking_error(self, side):
         if self.current[side] is None or self.target[side] is None:
             return None
@@ -166,6 +175,7 @@ class WholeBodyMonitor(Node):
         else:
             dx = dy = dyaw = base_xy = base_yaw = 0.0
         torso_dq = self.joint_deltas(TORSO)
+        torso_q = self.joint_positions(TORSO)
         torso = max(abs(value) for value in torso_dq)
         left = self.group_delta(LEFT)
         right = self.group_delta(RIGHT)
@@ -176,6 +186,18 @@ class WholeBodyMonitor(Node):
             max(old, abs(value))
             for old, value in zip(self.maxima["torso_joints"], torso_dq)
         ]
+        self.maxima["torso_joint2_min"] = min(
+            self.maxima["torso_joint2_min"], torso_q[1]
+        )
+        self.maxima["torso_joint2_max"] = max(
+            self.maxima["torso_joint2_max"], torso_q[1]
+        )
+        self.maxima["torso_joint3_min"] = min(
+            self.maxima["torso_joint3_min"], torso_q[2]
+        )
+        self.maxima["torso_joint3_max"] = max(
+            self.maxima["torso_joint3_max"], torso_q[2]
+        )
         self.maxima["left"] = max(self.maxima["left"], left)
         self.maxima["right"] = max(self.maxima["right"], right)
         if now - self.last_print >= 1.0:
@@ -209,6 +231,7 @@ class WholeBodyMonitor(Node):
                 f"[21D] fsm={self.fsm} base=({dx:+.3f},{dy:+.3f},{dyaw:+.3f}) "
                 f"torso_dq=({torso_dq[0]:+.3f},{torso_dq[1]:+.3f},"
                 f"{torso_dq[2]:+.3f},{torso_dq[3]:+.3f}) "
+                f"torso_q2={torso_q[1]:+.4f} torso_q3={torso_q[2]:+.4f} "
                 f"joints(max|dq|): torso={torso:.3f} left={left:.3f} right={right:.3f} "
                 f"cmd=({self.cmd[0]:+.3f},{self.cmd[1]:+.3f},{self.cmd[2]:+.3f}) "
                 f"EE_error(L/R pos/rot)={errors[0]} | {errors[1]} "
@@ -226,6 +249,12 @@ class WholeBodyMonitor(Node):
             f"  base:  xy={self.maxima['base_xy']:.4f} m, yaw={self.maxima['base_yaw']:.4f} rad\n"
             f"  torso: max joint delta={self.maxima['torso']:.4f} rad; "
             f"per-joint max=({','.join(f'{v:.4f}' for v in self.maxima['torso_joints'])})\n"
+            f"  torso_joint2 absolute range: "
+            f"[{self.maxima['torso_joint2_min']:+.4f},"
+            f"{self.maxima['torso_joint2_max']:+.4f}] rad\n"
+            f"  torso_joint3 absolute range: "
+            f"[{self.maxima['torso_joint3_min']:+.4f},"
+            f"{self.maxima['torso_joint3_max']:+.4f}] rad\n"
             f"  left:  max joint delta={self.maxima['left']:.4f} rad\n"
             f"  right: max joint delta={self.maxima['right']:.4f} rad",
             flush=True,
@@ -248,6 +277,20 @@ class WholeBodyMonitor(Node):
         }
         for name, passed in checks.items():
             print(f"[{'PASS' if passed else 'INFO'}] {name} participation {'observed' if passed else 'not yet above threshold'}")
+        joint2_passed = self.maxima["torso_joint2_max"] <= 1e-3
+        print(
+            f"[{'PASS' if joint2_passed else 'FAIL'}] torso_joint2 "
+            f"maximum={self.maxima['torso_joint2_max']:+.4f} rad "
+            f"(required <= +0.0010 rad)",
+            flush=True,
+        )
+        joint3_passed = self.maxima["torso_joint3_max"] <= 1e-3
+        print(
+            f"[{'PASS' if joint3_passed else 'FAIL'}] torso_joint3 "
+            f"maximum={self.maxima['torso_joint3_max']:+.4f} rad "
+            f"(required <= +0.0010 rad)",
+            flush=True,
+        )
 
 
 def main():

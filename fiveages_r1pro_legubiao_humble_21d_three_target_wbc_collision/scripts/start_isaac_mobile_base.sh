@@ -9,6 +9,7 @@ ISAAC_PYTHON="${ISAAC_PYTHON:-/home/lixiang/miniconda3/envs/isaaclab/bin/python}
 ISAAC_RUNTIME="$ROOT/scripts/isaac_mobile_base_runtime.py"
 ROS_BRIDGE="$ROOT/scripts/base_pose_ros_bridge.py"
 export R1PRO_SHARED_USD="$R1PRO_MODEL_ROOT/$R1PRO_SHARED_USD_REL"
+export R1PRO_BODY_WORKSPACE_CONFIG="$ROOT/config/omni_mobile_humble.info"
 export R1PRO_BASE_POSE_UDP_PORT=49155
 
 for required in "$ISAAC_PYTHON" "$ISAAC_RUNTIME" "$ROS_BRIDGE" "$R1PRO_SHARED_USD"; do

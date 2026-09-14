@@ -69,8 +69,9 @@ RUNTIME_TASK="$ROOT/cache/runtime/omni_mobile_humble.info"
 RUNTIME_PROFILE="$ROOT/cache/runtime/robot.mobile.yaml"
 CPPAD_ROOT="$ROOT/cache/ocs2/galaxea_r1pro_omni"
 TARGET_BRIDGE="$ROOT/scripts/isaac_target_ros_bridge.py"
+DISABLE_TARGET_BRIDGE="${R1PRO_DISABLE_TARGET_BRIDGE:-false}"
 mkdir -p "$CPPAD_ROOT"
-if [[ ! -x "$TARGET_BRIDGE" ]]; then
+if [[ "$DISABLE_TARGET_BRIDGE" != true && ! -x "$TARGET_BRIDGE" ]]; then
   echo "[ERROR] Missing executable three-target bridge: $TARGET_BRIDGE" >&2
   exit 1
 fi
@@ -111,8 +112,13 @@ else
 fi
 echo "[INFO] The launcher will enter BODY_TRACKING and enable all three targets automatically."
 
-python3 "$TARGET_BRIDGE" &
-TARGET_BRIDGE_PID=$!
+TARGET_BRIDGE_PID=""
+if [[ "$DISABLE_TARGET_BRIDGE" == true ]]; then
+  echo "[INFO] Baseline Path/MoveL target bridge disabled; using external streaming bridge"
+else
+  python3 "$TARGET_BRIDGE" &
+  TARGET_BRIDGE_PID=$!
+fi
 LAUNCH_PID=""
 CLEANED_UP=false
 cleanup() {
@@ -123,19 +129,23 @@ cleanup() {
   if [[ -n "$LAUNCH_PID" ]]; then
     kill -INT -- "-$LAUNCH_PID" 2>/dev/null || true
   fi
-  kill -INT "$TARGET_BRIDGE_PID" 2>/dev/null || true
+  if [[ -n "$TARGET_BRIDGE_PID" ]]; then
+    kill -INT "$TARGET_BRIDGE_PID" 2>/dev/null || true
+  fi
   if [[ -n "$LAUNCH_PID" ]]; then
     wait "$LAUNCH_PID" 2>/dev/null || true
     kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
   fi
-  wait "$TARGET_BRIDGE_PID" 2>/dev/null || true
+  if [[ -n "$TARGET_BRIDGE_PID" ]]; then
+    wait "$TARGET_BRIDGE_PID" 2>/dev/null || true
+  fi
   timeout 1s ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist \
     '{linear: {x: 0.0, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}' \
     >/dev/null 2>&1 || true
 }
 trap cleanup EXIT INT TERM
 sleep 0.3
-if ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null; then
+if [[ -n "$TARGET_BRIDGE_PID" ]] && ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null; then
   wait "$TARGET_BRIDGE_PID" || true
   echo "[ERROR] Three-target bridge failed during startup." >&2
   exit 1
@@ -166,7 +176,7 @@ echo "[INFO] Waiting up to ${CONTROLLER_START_TIMEOUT}s for ocs2_arm_controller 
 CONTROLLER_DEADLINE=$((SECONDS + CONTROLLER_START_TIMEOUT))
 CONTROLLER_ACTIVE=false
 while (( SECONDS < CONTROLLER_DEADLINE )); do
-  if ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null; then
+  if [[ -n "$TARGET_BRIDGE_PID" ]] && ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null; then
     echo "[ERROR] Three-target bridge exited during controller startup." >&2
     exit 1
   fi
@@ -200,10 +210,14 @@ python3 "$ROOT/scripts/arm_ocs2_spheres.py" --direct
 echo "[PASS] BODY_TRACKING is active; drag LeftTarget, RightTarget, or BodyTarget now"
 
 set +e
-wait -n "$TARGET_BRIDGE_PID" "$LAUNCH_PID"
+if [[ -n "$TARGET_BRIDGE_PID" ]]; then
+  wait -n "$TARGET_BRIDGE_PID" "$LAUNCH_PID"
+else
+  wait "$LAUNCH_PID"
+fi
 STATUS=$?
 set -e
-if ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null && kill -0 "$LAUNCH_PID" 2>/dev/null; then
+if [[ -n "$TARGET_BRIDGE_PID" ]] && ! kill -0 "$TARGET_BRIDGE_PID" 2>/dev/null && kill -0 "$LAUNCH_PID" 2>/dev/null; then
   echo "[ERROR] Three-target bridge exited; stopping OCS2." >&2
   exit 1
 fi

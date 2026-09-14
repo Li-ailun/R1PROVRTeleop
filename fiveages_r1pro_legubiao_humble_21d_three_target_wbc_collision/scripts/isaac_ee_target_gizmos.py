@@ -3,6 +3,7 @@
 import json
 import math
 import os
+from pathlib import Path
 import socket
 import time
 
@@ -18,6 +19,47 @@ POSITION_EPSILON_M = 0.0005
 QUATERNION_EPSILON = 0.001
 PUBLISH_PERIOD_S = 0.05
 MAX_PACKETS_PER_FRAME = 32
+BASE_LINK_PRIM_PATH = "/World/Galaxea_R1_Pro/base_link"
+
+
+def load_body_workspace_bounds():
+    """Read the active OCS2 bodyWorkspace bounds from its task file."""
+    task_file = Path(os.environ.get("R1PRO_BODY_WORKSPACE_CONFIG", ""))
+    if not task_file.is_file():
+        return None
+
+    section = None
+    bounds = {"lowerBound": {}, "upperBound": {}}
+    in_workspace = False
+    depth = 0
+    for raw_line in task_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.split(";", 1)[0].strip()
+        if not in_workspace:
+            if line == "bodyWorkspace":
+                in_workspace = True
+            continue
+        if line == "{":
+            depth += 1
+            continue
+        if line == "}":
+            depth -= 1
+            if depth == 0:
+                break
+            section = None
+            continue
+        if line in bounds:
+            section = line
+            continue
+        if section and line.startswith("("):
+            fields = line.replace("(", " ").replace(")", " ").replace(",", " ").split()
+            if len(fields) >= 3:
+                bounds[section][int(fields[0])] = float(fields[2])
+
+    if any(set(bounds[name]) != {0, 1, 2} for name in bounds):
+        return None
+    lower = tuple(bounds["lowerBound"][axis] for axis in range(3))
+    upper = tuple(bounds["upperBound"][axis] for axis in range(3))
+    return lower, upper
 
 
 class EndEffectorTargetGizmos:
@@ -50,6 +92,7 @@ class EndEffectorTargetGizmos:
         UsdGeom.Xform.Define(stage, "/World/OCS2Targets")
         for side, pose in self.current.items():
             self._create_target(side, pose)
+        self._create_body_workspace_visual()
 
         omni.usd.get_context().get_selection().set_selected_prim_paths(
             ["/World/OCS2Targets/LeftTarget"], True
@@ -57,6 +100,50 @@ class EndEffectorTargetGizmos:
         carb.log_warn(
             "[R1PRO BODY_TRACKING] three 6D pose gizmos created; "
             "dark means waiting for measured poses"
+        )
+
+    def _create_body_workspace_visual(self):
+        bounds = load_body_workspace_bounds()
+        if bounds is None:
+            carb.log_warn(
+                "[R1PRO BODY WORKSPACE] visualization disabled: "
+                "could not read R1PRO_BODY_WORKSPACE_CONFIG"
+            )
+            return
+
+        lower, upper = bounds
+        center = tuple((lo + hi) * 0.5 for lo, hi in zip(lower, upper))
+        size = tuple(hi - lo for lo, hi in zip(lower, upper))
+        root_path = f"{BASE_LINK_PRIM_PATH}/Link4Workspace"
+        UsdGeom.Xform.Define(self.stage, root_path)
+
+        thickness = 0.008
+        edge_color = [Gf.Vec3f(1.0, 0.75, 0.05)]
+        edge_index = 0
+        for axis in range(3):
+            other = [index for index in range(3) if index != axis]
+            for first in (lower[other[0]], upper[other[0]]):
+                for second in (lower[other[1]], upper[other[1]]):
+                    position = list(center)
+                    position[other[0]] = first
+                    position[other[1]] = second
+                    scale = [thickness, thickness, thickness]
+                    scale[axis] = size[axis]
+                    edge = UsdGeom.Cube.Define(
+                        self.stage, f"{root_path}/Edge{edge_index:02d}"
+                    )
+                    edge.CreateSizeAttr(1.0)
+                    edge.CreateDisplayColorAttr(edge_color)
+                    edge.CreateDisplayOpacityAttr([0.85])
+                    edge.AddTranslateOp().Set(Gf.Vec3d(*position))
+                    edge.AddScaleOp().Set(Gf.Vec3d(*scale))
+                    edge_index += 1
+
+        carb.log_warn(
+            "[R1PRO BODY WORKSPACE] base_link-local visualization created: "
+            f"x=[{lower[0]:.3f},{upper[0]:.3f}] "
+            f"y=[{lower[1]:.3f},{upper[1]:.3f}] "
+            f"z=[{lower[2]:.3f},{upper[2]:.3f}]"
         )
 
     @staticmethod

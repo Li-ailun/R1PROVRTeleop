@@ -136,6 +136,23 @@ namespace ocs2::mobile_manipulator
 
             dual_arm_mode_ = interface_->dual_arm_;
 
+            torso_joint2_safety_enabled_ = interface_->isTorsoJoint2SafetyEnabled();
+            torso_joint2_safety_upper_bound_ = interface_->getTorsoJoint2SafetyUpperBound();
+            if (torso_joint2_safety_enabled_)
+            {
+                RCLCPP_INFO(node_->get_logger(),
+                            "torso_joint2 OCS2 command guard enabled: q <= %.4f rad",
+                            torso_joint2_safety_upper_bound_);
+            }
+            torso_joint3_safety_enabled_ = interface_->isTorsoJoint3SafetyEnabled();
+            torso_joint3_safety_upper_bound_ = interface_->getTorsoJoint3SafetyUpperBound();
+            if (torso_joint3_safety_enabled_)
+            {
+                RCLCPP_INFO(node_->get_logger(),
+                            "torso_joint3 OCS2 command guard enabled: q <= %.4f rad",
+                            torso_joint3_safety_upper_bound_);
+            }
+
             const auto& model_info = interface_->getManipulatorModelInfo();
             base_state_dim_ = model_info.stateDim - model_info.armDim;
             base_input_dim_ = model_info.inputDim - model_info.armDim;
@@ -434,6 +451,10 @@ namespace ocs2::mobile_manipulator
         std::atomic<int64_t> base_odom_arrival_ns_{0};
         std::atomic_bool base_odom_received_{false};
         bool waist_reference_enabled_{false};
+        bool torso_joint2_safety_enabled_{false};
+        double torso_joint2_safety_upper_bound_{0.0};
+        bool torso_joint3_safety_enabled_{false};
+        double torso_joint3_safety_upper_bound_{0.0};
         std::string waist_reference_topic_;
         arms_controller_common::WaistLiftingPlaner waist_planner_;
         rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr waist_reference_subscription_;

@@ -122,6 +122,16 @@ namespace ocs2::mobile_manipulator
         // 获取自碰撞约束是否启用
         bool isSelfCollisionEnabled() const { return selfCollisionEnabled_; }
 
+        bool isTorsoJoint2SafetyEnabled() const { return torsoJoint2SafetyEnabled_; }
+
+        scalar_t getTorsoJoint2SafetyUpperBound() const {
+            return torsoJoint2SafetyUpperBound_;
+        }
+        bool isTorsoJoint3SafetyEnabled() const { return torsoJoint3SafetyEnabled_; }
+        scalar_t getTorsoJoint3SafetyUpperBound() const {
+            return torsoJoint3SafetyUpperBound_;
+        }
+
         // ========== 环境碰撞接口 ==========
 
         /**
@@ -178,6 +188,11 @@ namespace ocs2::mobile_manipulator
         std::unique_ptr<StateCost> getBodyPoseConstraint(const PinocchioInterface& pinocchioInterface,
                                                          const std::string& taskFile,
                                                          const std::string& prefix);
+        std::unique_ptr<StateCost> getBodyWorkspaceConstraint(const PinocchioInterface& pinocchioInterface,
+                                                              const std::string& taskFile,
+                                                              const std::string& prefix);
+        std::unique_ptr<StateCost> getTorsoJoint2SafetyConstraint() const;
+        std::unique_ptr<StateCost> getTorsoJoint3SafetyConstraint() const;
         std::unique_ptr<StateInputCost> getJointLimitSoftConstraint(const PinocchioInterface& pinocchioInterface,
                                                                     const std::string& taskFile);
         std::unique_ptr<StateCost> getEnvironmentCollisionConstraint(const PinocchioInterface& pinocchioInterface,
@@ -209,6 +224,15 @@ namespace ocs2::mobile_manipulator
 
         // 自碰撞约束是否启用
         bool selfCollisionEnabled_ = false;
+
+        bool torsoJoint2SafetyEnabled_ = false;
+        scalar_t torsoJoint2SafetyUpperBound_ = 0.0;
+        scalar_t torsoJoint2SafetyMu_ = 2000.0;
+        scalar_t torsoJoint2SafetyMargin_ = 0.05;
+        bool torsoJoint3SafetyEnabled_ = false;
+        scalar_t torsoJoint3SafetyUpperBound_ = 0.0;
+        scalar_t torsoJoint3SafetyMu_ = 2000.0;
+        scalar_t torsoJoint3SafetyMargin_ = 0.05;
 
         // 环境碰撞几何接口
         std::shared_ptr<EnvironmentGeometryInterface> envGeomInterfacePtr_;

@@ -236,17 +236,17 @@ inputCost
          (4,4)   0.11        ; left_arm_joint1
          (5,5)   0.11        ; left_arm_joint2
          (6,6)   0.11        ; left_arm_joint3
-         (7,7)   0.11        ; left_arm_joint4
+         (7,7)   0.05        ; left_arm_joint4: prefer elbow flexion
          (8,8)   0.11        ; left_arm_joint5
          (9,9)   0.11        ; left_arm_joint6
-         (10,10)   0.11       ; left_arm_joint7
+         (10,10)  0.30       ; left_arm_joint7: discourage wrist-first motion
          (11,11)   0.11       ; right_arm_joint1
          (12,12)   0.11       ; right_arm_joint2
          (13,13)   0.11       ; right_arm_joint3
-         (14,14)   0.11       ; right_arm_joint4
+         (14,14)  0.05       ; right_arm_joint4: prefer elbow flexion
          (15,15)   0.11       ; right_arm_joint5
          (16,16)   0.11       ; right_arm_joint6
-         (17,17)   0.11       ; right_arm_joint7
+         (17,17)  0.30       ; right_arm_joint7: discourage wrist-first motion
     }
   }
 }
@@ -312,6 +312,31 @@ bodyTracking
   muOrientation  5.0
 }
 
+; Whole-body safety envelope. BodyTarget remains in the global odom-aligned
+; task frame; this only limits the actual torso_link4 position relative to the
+; moving base_link, causing the optimizer to move the base for distant targets.
+bodyWorkspace
+{
+  activate       true
+  bodyLinkName   "torso_link4"
+  lowerBound
+  {
+    (0,0)  -0.20  ; rear/forward local X minimum [m]
+    (1,0)  -0.25  ; local Y minimum [m]
+    (2,0)   0.45  ; local Z minimum [m]
+  }
+  upperBound
+  {
+    (0,0)   0.35  ; local X maximum [m]
+    (1,0)   0.25  ; local Y maximum [m]
+    (2,0)   1.20  ; local Z maximum [m]
+  }
+  ; Penalty is zero away from a face and activates only near the boundary.
+  mu              1.0
+  delta           0.02
+  activationDistance 0.08
+}
+
 selfCollision
 {
   ; activate self-collision constraint
@@ -331,6 +356,27 @@ jointPositionLimits
 
   ; relaxed log barrier delta
   delta   1e-3
+}
+
+; Teleoperation planning limit layered on top of the mechanical URDF limits.
+; Negative torso_joint2 is the verified forward-bending direction.
+torsoJoint2Safety
+{
+  activate    true
+  upperBound  0.0
+  ; Dedicated one-sided DDP penalty starts before the zero-angle boundary.
+  ; The OCS2 command guard separately enforces upperBound on every command.
+  margin      0.05
+  mu          2000.0
+}
+
+; Prevent torso_link3 from entering the verified backward-bending direction.
+torsoJoint3Safety
+{
+  activate    true
+  upperBound  0.0
+  margin      0.05
+  mu          2000.0
 }
 
 jointVelocityLimits
