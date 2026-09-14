@@ -6,7 +6,7 @@ import math
 import time
 
 import rclpy
-from geometry_msgs.msg import PoseStamped, Twist
+from geometry_msgs.msg import Pose, PoseStamped, Twist
 from nav_msgs.msg import Odometry, Path
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -25,6 +25,11 @@ def pose_tuple(message):
     return (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
 
 
+def bare_pose_tuple(message):
+    p, q = message.position, message.orientation
+    return (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+
+
 class WholeBodyMonitor(Node):
     def __init__(self, duration):
         super().__init__("r1pro_21d_sphere_monitor")
@@ -39,13 +44,20 @@ class WholeBodyMonitor(Node):
         self.fsm = None
         self.current = {"left": None, "right": None, "body": None}
         self.target = {"left": None, "right": None, "body": None}
+        self.tracking_samples = {"left": 0, "right": 0, "body": 0}
         self.maxima = {
             "base_xy": 0.0,
             "base_yaw": 0.0,
             "torso": 0.0,
             "torso_joints": [0.0] * 4,
+            "torso_joint2_min": float("inf"),
+            "torso_joint2_max": float("-inf"),
+            "torso_joint3_min": float("inf"),
+            "torso_joint3_max": float("-inf"),
             "left": 0.0,
             "right": 0.0,
+            "left_joints": [0.0] * 7,
+            "right_joints": [0.0] * 7,
             "left_position_error": 0.0,
             "left_rotation_error": 0.0,
             "right_position_error": 0.0,
@@ -73,6 +85,12 @@ class WholeBodyMonitor(Node):
                 lambda msg, arm=side: self.target.__setitem__(arm, pose_tuple(msg)),
                 10,
             ))
+            self.pose_subscriptions.append(self.create_subscription(
+                Pose,
+                f"/{side}_target",
+                lambda msg, arm=side: self.target.__setitem__(arm, bare_pose_tuple(msg)),
+                10,
+            ))
         self.pose_subscriptions.append(self.create_subscription(
             PoseStamped,
             "/body_current_pose",
@@ -83,6 +101,12 @@ class WholeBodyMonitor(Node):
             PoseStamped,
             "/body_current_target",
             lambda msg: self.target.__setitem__("body", pose_tuple(msg)),
+            10,
+        ))
+        self.pose_subscriptions.append(self.create_subscription(
+            Pose,
+            "/body_target",
+            lambda msg: self.target.__setitem__("body", bare_pose_tuple(msg)),
             10,
         ))
         self.pose_subscriptions.append(self.create_subscription(
@@ -136,6 +160,11 @@ class WholeBodyMonitor(Node):
             return [0.0] * len(names)
         return [self.joints[name] - self.initial_joints[name] for name in names]
 
+    def joint_positions(self, names):
+        if not all(name in self.joints for name in names):
+            return [0.0] * len(names)
+        return [self.joints[name] for name in names]
+
     def tracking_error(self, side):
         if self.current[side] is None or self.target[side] is None:
             return None
@@ -166,9 +195,12 @@ class WholeBodyMonitor(Node):
         else:
             dx = dy = dyaw = base_xy = base_yaw = 0.0
         torso_dq = self.joint_deltas(TORSO)
+        torso_q = self.joint_positions(TORSO)
         torso = max(abs(value) for value in torso_dq)
-        left = self.group_delta(LEFT)
-        right = self.group_delta(RIGHT)
+        left_dq = self.joint_deltas(LEFT)
+        right_dq = self.joint_deltas(RIGHT)
+        left = max(abs(value) for value in left_dq)
+        right = max(abs(value) for value in right_dq)
         self.maxima["base_xy"] = max(self.maxima["base_xy"], base_xy)
         self.maxima["base_yaw"] = max(self.maxima["base_yaw"], base_yaw)
         self.maxima["torso"] = max(self.maxima["torso"], torso)
@@ -176,8 +208,28 @@ class WholeBodyMonitor(Node):
             max(old, abs(value))
             for old, value in zip(self.maxima["torso_joints"], torso_dq)
         ]
+        self.maxima["torso_joint2_min"] = min(
+            self.maxima["torso_joint2_min"], torso_q[1]
+        )
+        self.maxima["torso_joint2_max"] = max(
+            self.maxima["torso_joint2_max"], torso_q[1]
+        )
+        self.maxima["torso_joint3_min"] = min(
+            self.maxima["torso_joint3_min"], torso_q[2]
+        )
+        self.maxima["torso_joint3_max"] = max(
+            self.maxima["torso_joint3_max"], torso_q[2]
+        )
         self.maxima["left"] = max(self.maxima["left"], left)
         self.maxima["right"] = max(self.maxima["right"], right)
+        self.maxima["left_joints"] = [
+            max(old, abs(value))
+            for old, value in zip(self.maxima["left_joints"], left_dq)
+        ]
+        self.maxima["right_joints"] = [
+            max(old, abs(value))
+            for old, value in zip(self.maxima["right_joints"], right_dq)
+        ]
         if now - self.last_print >= 1.0:
             errors = []
             for side in ("left", "right", "body"):
@@ -188,6 +240,7 @@ class WholeBodyMonitor(Node):
                     position_error, angle_error = error
                     angle_text = "--" if angle_error is None else f"{angle_error:.1f}deg"
                     errors.append(f"{position_error:.3f}m/{angle_text}")
+                    self.tracking_samples[side] += 1
                     self.maxima[f"{side}_position_error"] = max(
                         self.maxima[f"{side}_position_error"], position_error)
                     if angle_error is not None:
@@ -209,6 +262,9 @@ class WholeBodyMonitor(Node):
                 f"[21D] fsm={self.fsm} base=({dx:+.3f},{dy:+.3f},{dyaw:+.3f}) "
                 f"torso_dq=({torso_dq[0]:+.3f},{torso_dq[1]:+.3f},"
                 f"{torso_dq[2]:+.3f},{torso_dq[3]:+.3f}) "
+                f"torso_q2={torso_q[1]:+.4f} torso_q3={torso_q[2]:+.4f} "
+                f"arm_dq4/dq7(L/R)=({left_dq[3]:+.3f},{left_dq[6]:+.3f})/"
+                f"({right_dq[3]:+.3f},{right_dq[6]:+.3f}) "
                 f"joints(max|dq|): torso={torso:.3f} left={left:.3f} right={right:.3f} "
                 f"cmd=({self.cmd[0]:+.3f},{self.cmd[1]:+.3f},{self.cmd[2]:+.3f}) "
                 f"EE_error(L/R pos/rot)={errors[0]} | {errors[1]} "
@@ -226,20 +282,32 @@ class WholeBodyMonitor(Node):
             f"  base:  xy={self.maxima['base_xy']:.4f} m, yaw={self.maxima['base_yaw']:.4f} rad\n"
             f"  torso: max joint delta={self.maxima['torso']:.4f} rad; "
             f"per-joint max=({','.join(f'{v:.4f}' for v in self.maxima['torso_joints'])})\n"
+            f"  torso_joint2 absolute range: "
+            f"[{self.maxima['torso_joint2_min']:+.4f},"
+            f"{self.maxima['torso_joint2_max']:+.4f}] rad\n"
+            f"  torso_joint3 absolute range: "
+            f"[{self.maxima['torso_joint3_min']:+.4f},"
+            f"{self.maxima['torso_joint3_max']:+.4f}] rad\n"
             f"  left:  max joint delta={self.maxima['left']:.4f} rad\n"
-            f"  right: max joint delta={self.maxima['right']:.4f} rad",
+            f"    per-joint max=({','.join(f'{v:.4f}' for v in self.maxima['left_joints'])})\n"
+            f"    joint4/joint7={self.maxima['left_joints'][3]:.4f}/"
+            f"{self.maxima['left_joints'][6]:.4f} rad\n"
+            f"  right: max joint delta={self.maxima['right']:.4f} rad\n"
+            f"    per-joint max=({','.join(f'{v:.4f}' for v in self.maxima['right_joints'])})\n"
+            f"    joint4/joint7={self.maxima['right_joints'][3]:.4f}/"
+            f"{self.maxima['right_joints'][6]:.4f} rad",
             flush=True,
         )
-        print(
-            "  tracking maximums:\n"
-            f"    left:  position={self.maxima['left_position_error']:.4f} m, "
-            f"rotation={self.maxima['left_rotation_error']:.2f} deg\n"
-            f"    right: position={self.maxima['right_position_error']:.4f} m, "
-            f"rotation={self.maxima['right_rotation_error']:.2f} deg\n"
-            f"    body:  position={self.maxima['body_position_error']:.4f} m, "
-            f"rotation={self.maxima['body_rotation_error']:.2f} deg",
-            flush=True,
-        )
+        print("  tracking maximums:", flush=True)
+        for side in ("left", "right", "body"):
+            samples = self.tracking_samples[side]
+            if samples:
+                print(
+                    f"    {side}: position={self.maxima[f'{side}_position_error']:.4f} m, "
+                    f"rotation={self.maxima[f'{side}_rotation_error']:.2f} deg "
+                    f"({samples} paired samples)", flush=True)
+            else:
+                print(f"    {side}: unavailable (0 paired samples)", flush=True)
         checks = {
             "base": self.maxima["base_xy"] >= 0.01 or self.maxima["base_yaw"] >= 0.02,
             "torso": self.maxima["torso"] >= 0.01,
@@ -248,6 +316,20 @@ class WholeBodyMonitor(Node):
         }
         for name, passed in checks.items():
             print(f"[{'PASS' if passed else 'INFO'}] {name} participation {'observed' if passed else 'not yet above threshold'}")
+        joint2_passed = self.maxima["torso_joint2_max"] <= 1e-3
+        print(
+            f"[{'PASS' if joint2_passed else 'FAIL'}] torso_joint2 "
+            f"maximum={self.maxima['torso_joint2_max']:+.4f} rad "
+            f"(required <= +0.0010 rad)",
+            flush=True,
+        )
+        joint3_passed = self.maxima["torso_joint3_max"] <= 1e-3
+        print(
+            f"[{'PASS' if joint3_passed else 'FAIL'}] torso_joint3 "
+            f"maximum={self.maxima['torso_joint3_max']:+.4f} rad "
+            f"(required <= +0.0010 rad)",
+            flush=True,
+        )
 
 
 def main():

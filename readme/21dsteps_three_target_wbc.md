@@ -1,31 +1,23 @@
-终端 1：启动 Isaac Sim
-# 终端1
+终端 1，启动 Isaac Sim：
 cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_21d_three_target_wbc
 ./scripts/start_isaac_mobile_base.sh
-
-终端 2：启动 21D OCS2
-# 终端2
+等待机器人、地面和三个目标加载完成。
+终端 2，启动 21D 三目标 OCS2：
 cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_21d_three_target_wbc
 ./scripts/start_ocs2_mobile.sh
-
-终端 3：监视参与度
-# 终端3，可选监控
+看到以下输出后即可操作：
+[PASS] BODY_TRACKING is active; drag LeftTarget, RightTarget, or BodyTarget now
+终端 3，可选监控：
 cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_21d_three_target_wbc
 ./scripts/monitor_21d_sphere_test.sh
-它会显示：
-底盘 x/y/yaw
-torso 关节变化
-左臂关节变化
-右臂关节变化
-左右末端位置误差
-左右末端姿态误差
-在 Isaac 中：
-选择 LeftTarget 或 RightTarget
-W：平移
-E：旋转
-F：聚焦目标
-建议本轮测试：
-1. 两个球一起向前移动约 2–5 cm。
-2. 保持两球高度、间距和姿态基本不变。
-3. 观察监视器中的 torso_joint1/2/3。
-4. 比较 joint2/3 是否比修改前参与更多。
+
+
+Isaac 中：
+LeftTarget   左手目标
+RightTarget  右手目标
+BodyTarget   torso_link4 目标
+
+W  平移
+E  旋转
+F  聚焦
+当前自碰撞约束仍未启用，这一版首先用于检查和设计碰撞体积。

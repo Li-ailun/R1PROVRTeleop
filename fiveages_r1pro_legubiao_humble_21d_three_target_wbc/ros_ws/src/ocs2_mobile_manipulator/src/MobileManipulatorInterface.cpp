@@ -38,6 +38,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ocs2_mobile_manipulator/MobileManipulatorInterface.h"
 
 #include <ocs2_core/initialization/DefaultInitializer.h>
+#include <ocs2_core/constraint/LinearStateConstraint.h>
 #include <ocs2_core/misc/LoadData.h>
 #include <ocs2_core/misc/LoadStdVectorOfPair.h>
 #include <ocs2_core/penalties/Penalties.h>
@@ -54,6 +55,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ocs2_mobile_manipulator/constraint/EndEffectorConstraint.h"
 #include "ocs2_mobile_manipulator/constraint/BodyRelativeConstraint.h"
 #include "ocs2_mobile_manipulator/constraint/BodyPoseConstraint.h"
+#include "ocs2_mobile_manipulator/constraint/BodyWorkspaceConstraint.h"
 
 #include "ocs2_mobile_manipulator/constraint/MobileManipulatorSelfCollisionConstraint.h"
 #include "ocs2_mobile_manipulator/constraint/EnvironmentCollisionConstraint.h"
@@ -231,9 +233,58 @@ namespace ocs2::mobile_manipulator
         }
 
         // Constraints
+        loadData::loadPtreeValue(pt, torsoJoint2SafetyEnabled_,
+                                 "torsoJoint2Safety.activate", false);
+        loadData::loadPtreeValue(pt, torsoJoint2SafetyUpperBound_,
+                                 "torsoJoint2Safety.upperBound", false);
+        loadData::loadPtreeValue(pt, torsoJoint2SafetyMu_,
+                                 "torsoJoint2Safety.mu", false);
+        loadData::loadPtreeValue(pt, torsoJoint2SafetyMargin_,
+                                 "torsoJoint2Safety.margin", false);
+        if (torsoJoint2SafetyEnabled_)
+        {
+            if (manipulatorModelInfo_.armDim < 2)
+            {
+                throw std::runtime_error("torsoJoint2Safety requires torso_joint2 at arm-state index 1");
+            }
+            if (torsoJoint2SafetyMu_ <= 0.0 || torsoJoint2SafetyMargin_ < 0.0)
+            {
+                throw std::runtime_error("torsoJoint2Safety requires mu > 0 and margin >= 0");
+            }
+        }
+        loadData::loadPtreeValue(pt, torsoJoint3SafetyEnabled_,
+                                 "torsoJoint3Safety.activate", false);
+        loadData::loadPtreeValue(pt, torsoJoint3SafetyUpperBound_,
+                                 "torsoJoint3Safety.upperBound", false);
+        loadData::loadPtreeValue(pt, torsoJoint3SafetyMu_,
+                                 "torsoJoint3Safety.mu", false);
+        loadData::loadPtreeValue(pt, torsoJoint3SafetyMargin_,
+                                 "torsoJoint3Safety.margin", false);
+        if (torsoJoint3SafetyEnabled_)
+        {
+            if (manipulatorModelInfo_.armDim < 3)
+            {
+                throw std::runtime_error("torsoJoint3Safety requires torso_joint3 at arm-state index 2");
+            }
+            if (torsoJoint3SafetyMu_ <= 0.0 || torsoJoint3SafetyMargin_ < 0.0)
+            {
+                throw std::runtime_error("torsoJoint3Safety requires mu > 0 and margin >= 0");
+            }
+        }
+
         // joint limits constraint
         problem_.softConstraintPtr->add("jointLimits",
                                         getJointLimitSoftConstraint(*pinocchioInterfacePtr_, taskFile));
+        if (torsoJoint2SafetyEnabled_)
+        {
+            problem_.stateSoftConstraintPtr->add(
+                "torsoJoint2Safety", getTorsoJoint2SafetyConstraint());
+        }
+        if (torsoJoint3SafetyEnabled_)
+        {
+            problem_.stateSoftConstraintPtr->add(
+                "torsoJoint3Safety", getTorsoJoint3SafetyConstraint());
+        }
         // end-effector state constraint
         problem_.stateSoftConstraintPtr->add("endEffector", getEndEffectorConstraint(
                                                  *pinocchioInterfacePtr_, taskFile, "endEffector",
@@ -249,6 +300,15 @@ namespace ocs2::mobile_manipulator
             problem_.stateSoftConstraintPtr->add(
                 "bodyTracking", getBodyPoseConstraint(*pinocchioInterfacePtr_, taskFile,
                                                        "bodyTracking"));
+        }
+
+        bool activateBodyWorkspace = false;
+        loadData::loadPtreeValue(pt, activateBodyWorkspace, "bodyWorkspace.activate", false);
+        if (activateBodyWorkspace)
+        {
+            problem_.stateSoftConstraintPtr->add(
+                "bodyWorkspace", getBodyWorkspaceConstraint(*pinocchioInterfacePtr_, taskFile,
+                                                             "bodyWorkspace"));
         }
         // self-collision avoidance constraint
         selfCollisionEnabled_ = true;
@@ -644,8 +704,29 @@ namespace ocs2::mobile_manipulator
             scalar_t deltaPositionLimits = 1e-3;
 
             // arm joint DOF limits from the parsed URDF
-            const vector_t lowerBound = model.lowerPositionLimit.tail(armStateDim);
-            const vector_t upperBound = model.upperPositionLimit.tail(armStateDim);
+            vector_t lowerBound = model.lowerPositionLimit.tail(armStateDim);
+            vector_t upperBound = model.upperPositionLimit.tail(armStateDim);
+
+            if (torsoJoint2SafetyEnabled_)
+            {
+                upperBound(1) = std::min(upperBound(1), torsoJoint2SafetyUpperBound_);
+                if (lowerBound(1) >= upperBound(1))
+                {
+                    throw std::runtime_error("Invalid torso_joint2 safety interval");
+                }
+                std::cerr << " #### torso_joint2 planning upper bound: "
+                          << upperBound(1) << " rad\n";
+            }
+            if (torsoJoint3SafetyEnabled_)
+            {
+                upperBound(2) = std::min(upperBound(2), torsoJoint3SafetyUpperBound_);
+                if (lowerBound(2) >= upperBound(2))
+                {
+                    throw std::runtime_error("Invalid torso_joint3 safety interval");
+                }
+                std::cerr << " #### torso_joint3 planning upper bound: "
+                          << upperBound(2) << " rad\n";
+            }
 
             std::cerr << "\n #### JointPositionLimits Settings: ";
             std::cerr << "\n #### =============================================================================\n";
@@ -726,6 +807,58 @@ namespace ocs2::mobile_manipulator
         return boxConstraints;
     }
 
+    std::unique_ptr<StateCost>
+    MobileManipulatorInterface::getTorsoJoint2SafetyConstraint() const
+    {
+        const Eigen::Index baseStateDim = static_cast<Eigen::Index>(
+            manipulatorModelInfo_.stateDim - manipulatorModelInfo_.armDim);
+        const Eigen::Index torsoJoint2StateIndex = baseStateDim + 1;
+
+        // StateSoftConstraint interprets h >= 0 as feasible. Here:
+        // h = upperBound - torso_joint2.
+        vector_t h(1);
+        h(0) = torsoJoint2SafetyUpperBound_;
+        matrix_t F = matrix_t::Zero(1, manipulatorModelInfo_.stateDim);
+        F(0, torsoJoint2StateIndex) = -1.0;
+
+        auto constraint = std::make_unique<LinearStateConstraint>(std::move(h), std::move(F));
+        std::vector<std::unique_ptr<PenaltyBase>> penalties(1);
+        penalties.front() = std::make_unique<SquaredHingePenalty>(
+            SquaredHingePenalty::Config{torsoJoint2SafetyMu_, torsoJoint2SafetyMargin_});
+
+        std::cerr << " #### torso_joint2 dedicated safety: q <= "
+                  << torsoJoint2SafetyUpperBound_ << " rad, margin="
+                  << torsoJoint2SafetyMargin_ << " rad, mu="
+                  << torsoJoint2SafetyMu_ << '\n';
+        return std::make_unique<StateSoftConstraint>(std::move(constraint),
+                                                     std::move(penalties));
+    }
+
+    std::unique_ptr<StateCost>
+    MobileManipulatorInterface::getTorsoJoint3SafetyConstraint() const
+    {
+        const Eigen::Index baseStateDim = static_cast<Eigen::Index>(
+            manipulatorModelInfo_.stateDim - manipulatorModelInfo_.armDim);
+        const Eigen::Index torsoJoint3StateIndex = baseStateDim + 2;
+
+        vector_t h(1);
+        h(0) = torsoJoint3SafetyUpperBound_;
+        matrix_t F = matrix_t::Zero(1, manipulatorModelInfo_.stateDim);
+        F(0, torsoJoint3StateIndex) = -1.0;
+
+        auto constraint = std::make_unique<LinearStateConstraint>(std::move(h), std::move(F));
+        std::vector<std::unique_ptr<PenaltyBase>> penalties(1);
+        penalties.front() = std::make_unique<SquaredHingePenalty>(
+            SquaredHingePenalty::Config{torsoJoint3SafetyMu_, torsoJoint3SafetyMargin_});
+
+        std::cerr << " #### torso_joint3 dedicated safety: q <= "
+                  << torsoJoint3SafetyUpperBound_ << " rad, margin="
+                  << torsoJoint3SafetyMargin_ << " rad, mu="
+                  << torsoJoint3SafetyMu_ << '\n';
+        return std::make_unique<StateSoftConstraint>(std::move(constraint),
+                                                     std::move(penalties));
+    }
+
     std::unique_ptr<StateCost> MobileManipulatorInterface::getBodyPoseConstraint(
         const PinocchioInterface& pinocchioInterface,
         const std::string& taskFile, const std::string& prefix)
@@ -751,6 +884,59 @@ namespace ocs2::mobile_manipulator
                   << ", muPosition: " << muPosition
                   << ", muOrientation: " << muOrientation << '\n';
         return std::make_unique<StateSoftConstraint>(std::move(constraint), std::move(penalties));
+    }
+
+    std::unique_ptr<StateCost> MobileManipulatorInterface::getBodyWorkspaceConstraint(
+        const PinocchioInterface& pinocchioInterface,
+        const std::string& taskFile, const std::string& prefix)
+    {
+        boost::property_tree::ptree pt;
+        boost::property_tree::read_info(taskFile, pt);
+
+        if (manipulatorModelInfo_.manipulatorModelType !=
+            ManipulatorModelType::OmniWheelBasedMobileManipulator)
+        {
+            throw std::runtime_error("bodyWorkspace requires the 3D omni mobile-base state");
+        }
+
+        std::string bodyLinkName = "torso_link4";
+        Eigen::Vector3d lowerBound(-0.20, -0.25, 0.75);
+        Eigen::Vector3d upperBound(0.35, 0.25, 1.20);
+        scalar_t mu = 1.0;
+        scalar_t delta = 0.02;
+        scalar_t activationDistance = 0.08;
+        loadData::loadPtreeValue(pt, bodyLinkName, prefix + ".bodyLinkName", false);
+        loadData::loadEigenMatrix(taskFile, prefix + ".lowerBound", lowerBound);
+        loadData::loadEigenMatrix(taskFile, prefix + ".upperBound", upperBound);
+        loadData::loadPtreeValue(pt, mu, prefix + ".mu", true);
+        loadData::loadPtreeValue(pt, delta, prefix + ".delta", true);
+        loadData::loadPtreeValue(pt, activationDistance,
+                                 prefix + ".activationDistance", true);
+        if (activationDistance <= 0.0)
+        {
+            throw std::runtime_error("bodyWorkspace.activationDistance must be positive");
+        }
+
+        MobileManipulatorPinocchioMapping mapping(manipulatorModelInfo_);
+        PinocchioEndEffectorKinematics kinematics(
+            pinocchioInterface, mapping,
+            {bodyLinkName, manipulatorModelInfo_.baseFrame});
+        auto constraint = std::make_unique<BodyWorkspaceConstraint>(
+            kinematics, lowerBound, upperBound, 2);
+
+        std::vector<std::unique_ptr<PenaltyBase>> penalties(6);
+        std::generate(penalties.begin(), penalties.end(), [&] {
+            return std::make_unique<ThresholdRelaxedBarrierPenalty>(
+                ThresholdRelaxedBarrierPenalty::Config{mu, delta, activationDistance});
+        });
+        std::cerr << " #### Body workspace: frame=" << bodyLinkName
+                  << " relativeTo=" << manipulatorModelInfo_.baseFrame
+                  << " lower=[" << lowerBound.transpose() << "]"
+                  << " upper=[" << upperBound.transpose() << "]"
+                  << " mu=" << mu << " delta=" << delta
+                  << " activationDistance=" << activationDistance << '\n';
+        return std::make_unique<StateSoftConstraint>(std::move(constraint),
+                                                     std::move(penalties));
     }
 
     std::unique_ptr<StateCost> MobileManipulatorInterface::getBodyRelativeConstraint(

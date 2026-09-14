@@ -28,6 +28,7 @@ add_library(${PROJECT_NAME}
         src/constraint/EndEffectorConstraint.cpp
         src/constraint/BodyPoseConstraint.cpp
         src/constraint/BodyRelativeConstraint.cpp
+        src/constraint/BodyWorkspaceConstraint.cpp
         src/constraint/EnvironmentCollisionConstraint.cpp
         src/collision/EnvironmentGeometryInterface.cpp
         src/dynamics/WheelBasedMobileManipulatorDynamics.cpp

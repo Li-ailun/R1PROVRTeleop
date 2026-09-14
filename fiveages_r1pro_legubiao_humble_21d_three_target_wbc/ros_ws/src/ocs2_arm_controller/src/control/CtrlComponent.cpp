@@ -412,6 +412,48 @@ namespace ocs2::mobile_manipulator
                 future_time, policy.timeTrajectory_, policy.stateTrajectory_);
             future_input = LinearInterpolation::interpolate(
                 future_time, policy.timeTrajectory_, policy.inputTrajectory_);
+
+            // DDP carries the same one-sided safety objective. Clamp the sampled
+            // command as a final numerical guard, so interpolation cannot send
+            // torso_joint2 into the verified backward-bending region.
+            if (torso_joint2_safety_enabled_ && joint_names_.size() >= 2)
+            {
+                const Eigen::Index q2StateIndex =
+                    static_cast<Eigen::Index>(base_state_dim_ + 1);
+                if (q2StateIndex < future_state.size())
+                {
+                    const bool atUpperBound =
+                        future_state(q2StateIndex) >= torso_joint2_safety_upper_bound_;
+                    future_state(q2StateIndex) = std::min(
+                        future_state(q2StateIndex), torso_joint2_safety_upper_bound_);
+
+                    const Eigen::Index q2InputIndex =
+                        static_cast<Eigen::Index>(base_input_dim_ + 1);
+                    if (atUpperBound && q2InputIndex < future_input.size())
+                    {
+                        future_input(q2InputIndex) = std::min(future_input(q2InputIndex), 0.0);
+                    }
+                }
+            }
+            if (torso_joint3_safety_enabled_ && joint_names_.size() >= 3)
+            {
+                const Eigen::Index q3StateIndex =
+                    static_cast<Eigen::Index>(base_state_dim_ + 2);
+                if (q3StateIndex < future_state.size())
+                {
+                    const bool atUpperBound =
+                        future_state(q3StateIndex) >= torso_joint3_safety_upper_bound_;
+                    future_state(q3StateIndex) = std::min(
+                        future_state(q3StateIndex), torso_joint3_safety_upper_bound_);
+
+                    const Eigen::Index q3InputIndex =
+                        static_cast<Eigen::Index>(base_input_dim_ + 2);
+                    if (atUpperBound && q3InputIndex < future_input.size())
+                    {
+                        future_input(q3InputIndex) = std::min(future_input(q3InputIndex), 0.0);
+                    }
+                }
+            }
             pending_viz_has_pred_ = true;
             pending_viz_pred_time_ = future_time;
             pending_viz_pred_state_ = future_state;
