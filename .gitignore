@@ -286,3 +286,4 @@ CMakeFiles/
 *.mcap
 *.mp4
 /r1pro_e1_non2026_model/
+orin_dump/
