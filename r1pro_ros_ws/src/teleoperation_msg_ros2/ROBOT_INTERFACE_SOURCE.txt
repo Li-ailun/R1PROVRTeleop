@@ -1,0 +1,10 @@
+Source robot: nvidia@192.168.123.150
+Source prefix: /home/nvidia/galaxea/install/teleoperation_msg_ros2
+Captured from the installed ROS 2 package on 2026-08-14.
+
+Robot-side source SHA256:
+e15ce977376b32aab39933d48ce6522999be65308c3fa6be3b5adc52269b23b4  msg/VrPose.msg
+502c879739dba5a60b05bce13ba74f143be9f4a1407961ac157e22543de141e6  srv/SwitchControlModeVR.srv
+
+Only the two interfaces required by SetFlow's VR monitor/mode gate are rebuilt.
+No Galaxea ARM binaries or motion-control packages are included.

@@ -10,8 +10,9 @@ state = [base x, base y, base yaw, torso4, left7, right7]
 input = [base vx, base vy, base wz, torso dq4, left dq7, right dq7]
 ```
 
-The `teleoperation_msg_ros2/VrPose` definition is sourced read-only from
-`/home/lixiang/PROJECT/RLinf/r1pro_ros_ws/install/setup.bash` by default.
+The `teleoperation_msg_ros2/VrPose` definition is sourced read-only from the
+repository-local
+`/home/lixiang/PROJECT/R1PROVRTeleop/r1pro_ros_ws/install/setup.bash` by default.
 
 ## Data path
 
