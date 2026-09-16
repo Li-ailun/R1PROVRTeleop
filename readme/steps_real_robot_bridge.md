@@ -44,6 +44,12 @@ ros2 launch localization_app localization.py \
 ros2 topic echo /controller
 若显示mode5，则可以关闭遥控器，后续可以使用指令控制底盘
 
+ros2 topic pub -r 20 \
+/motion_target/target_speed_chassis \
+geometry_msgs/msg/TwistStamped \
+"{twist: {linear: {x: 0.05, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}}" \
+--qos-reliability best_effort
+
 
 
 cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
@@ -56,3 +62,26 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 
 # 终端3，可选
 ./scripts/monitor.sh
+
+
+
+######################
+正式启用实机运动时，用下面三个终端。
+终端1：启动实机桥并开放运动
+cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
+
+export R1PRO_REAL_DRY_RUN=false
+export R1PRO_REAL_MOTION_ENABLED=true
+
+./scripts/start_real_bridge.sh
+终端2：启动21D三目标OCS2
+cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
+
+./scripts/start_ocs2.sh
+终端3：监控
+cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
+
+./scripts/monitor.sh
+确认监控出现：
+gate=ACTIVE:ready
+fsm=3
