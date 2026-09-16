@@ -50,7 +50,11 @@ ros2 launch localization_app localization.py \
 
 
 遥控器拨到上上上上（且拨到别的位置，在恢复到上上上上）
-ros2 topic echo /controller
+source /opt/ros/humble/setup.bash
+source /home/nvidia/galaxea/install/setup.bash
+
+ros2 interface show hdas_msg/msg/ControllerSignalStamped
+ros2 topic echo /controller hdas_msg/msg/ControllerSignalStamped
 若显示mode5，则可以关闭遥控器，后续可以使用指令控制底盘
 
 ros2 topic pub -r 20 \

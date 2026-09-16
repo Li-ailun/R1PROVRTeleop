@@ -14,6 +14,12 @@ ROBOT_TORSO_NAMES = tuple(f"torso_joint{i}" for i in range(1, 5))
 ROBOT_ARM_LEFT_NAMES = tuple(f"left_arm_joint{i}" for i in range(1, 8))
 ROBOT_ARM_RIGHT_NAMES = tuple(f"right_arm_joint{i}" for i in range(1, 8))
 
+RESET_JOINT_POSITIONS = (
+    0.47, -1.12, -1.24, 0.0,
+    0.25, 0.0, 0.0, -2.018, 0.0, 0.0, 0.0,
+    0.25, 0.0, 0.0, -2.018, 0.0, 0.0, 0.0,
+)
+
 # The existing model Xacro flips this simulator coordinate. The real adapter
 # cancels that internal compatibility flip at both ends; robot-space values
 # remain in the URDF convention.
@@ -122,6 +128,186 @@ class JointStepGuard:
         if self.latched:
             raise RuntimeError("cannot commit while joint-step guard is latched")
         self.reference = _finite_vector("joint-step command", candidate, 18)
+
+
+class ResetController:
+    """Detect reset request edges and track feedback-based completion."""
+
+    def __init__(self, tolerance_deg: float, stable_duration_sec: float,
+                 timeout_sec: float):
+        self.tolerance_deg = float(tolerance_deg)
+        self.tolerance_rad = math.radians(self.tolerance_deg)
+        self.stable_duration_sec = float(stable_duration_sec)
+        self.timeout_sec = float(timeout_sec)
+        if self.tolerance_rad <= 0.0:
+            raise ValueError("reset tolerance must be positive")
+        if self.stable_duration_sec <= 0.0 or self.timeout_sec <= 0.0:
+            raise ValueError("reset durations must be positive")
+        self.request_high = False
+        self.state = "IDLE"
+        self.started_at = None
+        self.stable_since = None
+        self.control_mode = None
+        self.blocks_ocs = False
+
+    def update_request(self, requested: bool, now: float) -> bool:
+        requested = bool(requested)
+        rising = requested and not self.request_high
+        self.request_high = requested
+        if rising:
+            self.state = "RESETTING"
+            self.started_at = float(now)
+            self.stable_since = None
+            self.blocks_ocs = True
+        return rising
+
+    def update_mode(self, control_mode: int) -> bool:
+        """Clear the post-reset latch only on a nonzero-to-zero transition."""
+        new_mode = int(control_mode)
+        previous = self.control_mode
+        self.control_mode = new_mode
+        if (self.blocks_ocs and self.state != "RESETTING" and previous is not None
+                and previous != 0 and new_mode == 0):
+            self.blocks_ocs = False
+            self.state = "IDLE"
+            return True
+        return False
+
+    def update_progress(self, measured: Sequence[float], now: float) -> str:
+        if self.state != "RESETTING":
+            return self.state
+        values = _finite_vector("reset measured state", measured, 18)
+        now = float(now)
+        if now - self.started_at >= self.timeout_sec:
+            self.state = "TIMEOUT"
+            self.stable_since = None
+            return self.state
+        within = all(abs(current - target) <= self.tolerance_rad
+                     for current, target in zip(values, RESET_JOINT_POSITIONS))
+        if not within:
+            self.stable_since = None
+            return self.state
+        if self.stable_since is None:
+            self.stable_since = now
+        if now - self.stable_since >= self.stable_duration_sec:
+            self.state = "COMPLETE"
+        return self.state
+
+
+class TargetReadyDelay:
+    """Require a fresh mode-0 anchor to settle before opening commands."""
+
+    def __init__(self, delay_sec: float):
+        self.delay_sec = float(delay_sec)
+        if not math.isfinite(self.delay_sec) or self.delay_sec < 0.0:
+            raise ValueError("target ready delay must be finite and nonnegative")
+        self.mode = None
+        self.mode0_since = None
+
+    def update(self, mode: int, now: float) -> tuple[bool, bool]:
+        mode = int(mode)
+        now = float(now)
+        entered_mode0 = mode == 0 and self.mode != 0
+        if entered_mode0:
+            self.mode0_since = now
+        elif mode != 0:
+            self.mode0_since = None
+        self.mode = mode
+        ready = (mode == 0 and self.mode0_since is not None
+                 and now - self.mode0_since >= self.delay_sec)
+        return entered_mode0, ready
+
+
+class OcsRearmGate:
+    """Force HOLD and a fresh OCS2 session after a physical reset."""
+
+    def __init__(self, settle_sec: float):
+        self.settle_sec = float(settle_sec)
+        if not math.isfinite(self.settle_sec) or self.settle_sec < 0.0:
+            raise ValueError("OCS rearm settle time must be finite and nonnegative")
+        self.blocks_commands = False
+        self.hold_observed = False
+        self.fsm3_since = None
+
+    def begin(self, current_fsm: int | None = None, now: float | None = None):
+        self.blocks_commands = True
+        self.hold_observed = False
+        self.fsm3_since = None
+        if current_fsm is not None and int(current_fsm) == 2:
+            self.observe_fsm(2, 0.0 if now is None else float(now))
+
+    def desired_fsm(self, targets_ready: bool, reset_active: bool) -> int | None:
+        if not self.blocks_commands:
+            return None
+        if reset_active or not self.hold_observed or not targets_ready:
+            return 2
+        return 3
+
+    def observe_fsm(self, state: int, now: float):
+        if not self.blocks_commands:
+            return
+        state = int(state)
+        if state == 2:
+            self.hold_observed = True
+            self.fsm3_since = None
+        elif state == 3 and self.hold_observed and self.fsm3_since is None:
+            self.fsm3_since = float(now)
+
+    def update(self, now: float) -> bool:
+        if (self.blocks_commands and self.fsm3_since is not None
+                and float(now) - self.fsm3_since >= self.settle_sec):
+            self.blocks_commands = False
+            return True
+        return False
+
+
+def ramp_positions(current: Sequence[float], target: Sequence[float],
+                   max_speed_rad_s: float, dt: float) -> tuple[float, ...]:
+    """Advance an 18-joint command toward a target without overshoot."""
+    current_values = _finite_vector("reset ramp current", current, 18)
+    target_values = _finite_vector("reset ramp target", target, 18)
+    max_step = float(max_speed_rad_s) * float(dt)
+    if not math.isfinite(max_step) or max_step <= 0.0:
+        raise ValueError("reset ramp step must be positive and finite")
+    result = []
+    for value, goal in zip(current_values, target_values):
+        delta = goal - value
+        if abs(delta) <= max_step:
+            result.append(goal)
+        else:
+            result.append(value + math.copysign(max_step, delta))
+    return tuple(result)
+
+
+def mode_transition_requires_rearm(previous_mode: int | None,
+                                   new_mode: int) -> bool:
+    """Every newly observed VR mode gets an isolated OCS2 session boundary."""
+    return previous_mode is None or int(previous_mode) != int(new_mode)
+
+
+def evaluate_vr_mode(control_mode: int | None,
+                     targets_ready: bool) -> GateResult:
+    """Only live mode 0 may forward OCS2 commands to the real robot."""
+    if control_mode is None:
+        return GateResult("HOLD", "vr_mode_unavailable")
+    if int(control_mode) != 0:
+        return GateResult("HOLD", f"vr_mode_{int(control_mode)}")
+    if not targets_ready:
+        return GateResult("HOLD", "vr_targets_not_ready")
+    return GateResult("ACTIVE", "vr_mode_0")
+
+
+def select_command_route(control_mode: int | None, targets_ready: bool,
+                         reset_state: str,
+                         reset_blocks_ocs: bool,
+                         reset_can_publish: bool) -> str:
+    """Choose the only command source allowed to reach official topics."""
+    if reset_state == "RESETTING":
+        return "RESET" if reset_can_publish else "BLOCKED"
+    if (reset_blocks_ocs
+            or evaluate_vr_mode(control_mode, targets_ready).state != "ACTIVE"):
+        return "BLOCKED"
+    return "OCS"
 
 
 def apply_joint_step_safety(gate_state: str, gate_reason: str,

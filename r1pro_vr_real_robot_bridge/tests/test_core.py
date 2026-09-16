@@ -8,6 +8,14 @@ from r1pro_real_bridge.core import (
     ROBOT_TORSO_NAMES,
     FreshnessPolicy,
     JointStepGuard,
+    ResetController,
+    TargetReadyDelay,
+    OcsRearmGate,
+    RESET_JOINT_POSITIONS,
+    evaluate_vr_mode,
+    select_command_route,
+    ramp_positions,
+    mode_transition_requires_rearm,
     apply_joint_step_safety,
     apply_body_to_base_translation,
     assemble_model_state,
@@ -184,6 +192,142 @@ class JointStepGuardTests(unittest.TestCase):
                          ("HOLD", "joint_step_latched"))
         self.assertEqual(safe.upper_body_positions, measured)
         self.assertTrue(safe.zero_base)
+
+
+class ResetControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.reset = ResetController(
+            tolerance_deg=2.0, stable_duration_sec=0.5, timeout_sec=15.0)
+
+    def test_only_false_to_true_edge_starts_one_reset(self):
+        self.assertFalse(self.reset.update_request(False, 1.0))
+        self.assertTrue(self.reset.update_request(True, 2.0))
+        self.assertEqual(self.reset.state, "RESETTING")
+        self.assertFalse(self.reset.update_request(True, 2.1))
+
+    def test_reset_targets_match_the_official_joint_commands(self):
+        self.assertEqual(
+            RESET_JOINT_POSITIONS,
+            (0.47, -1.12, -1.24, 0.0,
+             0.25, 0.0, 0.0, -2.018, 0.0, 0.0, 0.0,
+             0.25, 0.0, 0.0, -2.018, 0.0, 0.0, 0.0),
+        )
+
+    def test_requires_half_second_continuously_within_two_degrees(self):
+        self.reset.update_request(True, 0.0)
+        near = list(RESET_JOINT_POSITIONS)
+        near[0] += math.radians(1.9)
+        self.assertEqual(self.reset.update_progress(near, 0.1), "RESETTING")
+        self.assertEqual(self.reset.update_progress(near, 0.59), "RESETTING")
+        self.assertEqual(self.reset.update_progress(near, 0.6), "COMPLETE")
+
+    def test_leaving_tolerance_restarts_stability_timer(self):
+        self.reset.update_request(True, 0.0)
+        self.reset.update_progress(RESET_JOINT_POSITIONS, 0.1)
+        outside = list(RESET_JOINT_POSITIONS)
+        outside[17] += math.radians(2.1)
+        self.assertEqual(self.reset.update_progress(outside, 0.4), "RESETTING")
+        self.assertEqual(self.reset.update_progress(RESET_JOINT_POSITIONS, 0.5),
+                         "RESETTING")
+        self.assertEqual(self.reset.update_progress(RESET_JOINT_POSITIONS, 1.0),
+                         "COMPLETE")
+
+    def test_timeout_stops_reset_after_fifteen_seconds(self):
+        self.reset.update_request(True, 10.0)
+        far = [0.0] * 18
+        self.assertEqual(self.reset.update_progress(far, 24.99), "RESETTING")
+        self.assertEqual(self.reset.update_progress(far, 25.0), "TIMEOUT")
+
+    def test_new_reset_requires_request_to_return_false(self):
+        self.reset.update_request(True, 0.0)
+        self.reset.update_progress(RESET_JOINT_POSITIONS, 0.1)
+        self.reset.update_progress(RESET_JOINT_POSITIONS, 0.6)
+        self.assertFalse(self.reset.update_request(True, 0.7))
+        self.assertFalse(self.reset.update_request(False, 0.8))
+        self.assertTrue(self.reset.update_request(True, 0.9))
+
+    def test_completed_reset_requires_leave_and_reenter_mode_zero(self):
+        self.reset.update_mode(0)
+        self.reset.update_request(True, 0.0)
+        self.reset.update_progress(RESET_JOINT_POSITIONS, 0.1)
+        self.reset.update_progress(RESET_JOINT_POSITIONS, 0.6)
+        self.assertTrue(self.reset.blocks_ocs)
+        self.assertFalse(self.reset.update_mode(0))
+        self.assertFalse(self.reset.update_mode(2))
+        self.assertTrue(self.reset.update_mode(0))
+        self.assertFalse(self.reset.blocks_ocs)
+
+    def test_mode_two_and_missing_mode_block_real_commands(self):
+        self.assertEqual(evaluate_vr_mode(None, False).reason, "vr_mode_unavailable")
+        self.assertEqual(evaluate_vr_mode(2, False).reason, "vr_mode_2")
+        self.assertEqual(evaluate_vr_mode(0, False).reason,
+                         "vr_targets_not_ready")
+        self.assertEqual(evaluate_vr_mode(0, True).state, "ACTIVE")
+
+    def test_mode_two_routes_only_to_blocked_output(self):
+        self.assertEqual(select_command_route(2, False, "IDLE", False, False),
+                         "BLOCKED")
+        self.assertEqual(select_command_route(0, False, "IDLE", False, False),
+                         "BLOCKED")
+        self.assertEqual(select_command_route(0, True, "IDLE", False, False),
+                         "OCS")
+        self.assertEqual(
+            select_command_route(0, False, "RESETTING", True, True), "RESET")
+
+
+class TargetReadyDelayTests(unittest.TestCase):
+    def test_mode_zero_requires_stable_delay_before_ready(self):
+        gate = TargetReadyDelay(0.5)
+        self.assertEqual(gate.update(2, 1.0), (False, False))
+        self.assertEqual(gate.update(0, 2.0), (True, False))
+        self.assertEqual(gate.update(0, 2.49), (False, False))
+        self.assertEqual(gate.update(0, 2.5), (False, True))
+
+    def test_leaving_mode_zero_immediately_revokes_ready(self):
+        gate = TargetReadyDelay(0.5)
+        gate.update(0, 1.0)
+        gate.update(0, 1.5)
+        self.assertEqual(gate.update(2, 1.51), (False, False))
+        self.assertEqual(gate.update(0, 2.0), (True, False))
+
+
+class ResetMotionTests(unittest.TestCase):
+    def test_reset_target_is_ramped_at_configured_speed(self):
+        current = [0.0] * 18
+        target = [math.radians(10.0)] * 18
+        result = ramp_positions(current, target, math.radians(20.0), 0.1)
+        for value in result:
+            self.assertAlmostEqual(value, math.radians(2.0))
+
+    def test_ramp_does_not_overshoot_short_remaining_distance(self):
+        result = ramp_positions([0.0] * 18, [0.01] * 18, 1.0, 0.1)
+        self.assertEqual(result, (0.01,) * 18)
+
+    def test_ocs_rearm_requires_hold_then_new_fsm3_and_settle(self):
+        gate = OcsRearmGate(0.5)
+        gate.begin()
+        self.assertTrue(gate.blocks_commands)
+        self.assertEqual(gate.desired_fsm(False, True), 2)
+        gate.observe_fsm(3, 1.0)  # stale pre-reset state cannot satisfy rearm
+        self.assertFalse(gate.update(2.0))
+        gate.observe_fsm(2, 2.1)
+        self.assertEqual(gate.desired_fsm(True, False), 3)
+        gate.observe_fsm(3, 3.0)
+        self.assertFalse(gate.update(3.49))
+        self.assertTrue(gate.update(3.5))
+        self.assertFalse(gate.blocks_commands)
+
+    def test_rearm_accepts_already_observed_hold_at_mode_boundary(self):
+        gate = OcsRearmGate(0.5)
+        gate.begin(current_fsm=2, now=4.0)
+        self.assertTrue(gate.hold_observed)
+        self.assertEqual(gate.desired_fsm(True, False), 3)
+
+    def test_every_real_vr_mode_transition_requires_fresh_ocs_session(self):
+        self.assertTrue(mode_transition_requires_rearm(None, 2))
+        self.assertFalse(mode_transition_requires_rearm(2, 2))
+        self.assertTrue(mode_transition_requires_rearm(2, 0))
+        self.assertTrue(mode_transition_requires_rearm(0, 2))
 
 
 class SequentialLaunchTests(unittest.TestCase):

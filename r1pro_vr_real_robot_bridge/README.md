@@ -35,6 +35,8 @@ Isaac-only `right_joint2` sign conversion at both boundaries.
 - body-to-base compensation: **disabled**.
 - controller/MPC rates remain 100/40 Hz.
 - upper-body inter-frame command limit: **8 degrees per joint**.
+- VR reset completion: every upper-body joint within **2 degrees** for
+  **0.5 seconds**, with a **15 second** timeout.
 
 If any torso or arm desired joint changes by more than this limit relative to
 the last accepted frame, the complete upper-body frame is rejected, the base
@@ -45,6 +47,41 @@ messages do not clear the latch. Recovery requires leaving FSM 3 and then
 entering FSM 3 again; only on re-entry is the guard reinitialized from the
 latest measured 18-joint pose.
 
+Only VR `control_mode=0` may forward OCS2 commands to the robot. In mode 2
+(and every other nonzero or unavailable mode), upper-body OCS2 commands are
+not published and the adapter continuously publishes zero chassis velocity.
+On each transition into mode 0, the VR bridge first publishes all three
+measured poses as targets and holds them there for 0.5 seconds. Only then does
+the transient-local `/r1pro/real/vr_targets_ready` handshake open the command
+gate. This prevents a stale pre-anchor policy from reaching the robot during
+the mode2-to-mode0 transition.
+
+The real bridge exclusively owns `/fsm_command`: every newly observed VR mode
+first forces FSM=2 HOLD. For mode 0, the bridge requests FSM=3 only after the
+target handshake, then waits for the new OCS2 session to settle. The real OCS2
+launcher loads the controller but intentionally does not force FSM=3.
+
+A `need_reset_to_init: false -> true` edge enters exclusive `RESETTING` and
+switches OCS2 to FSM HOLD before publishing the reset trajectory at the
+adapter's 100 Hz rate. The target advances at a configurable default maximum
+of 20 degrees/second instead of being sent as a single position jump:
+
+```text
+torso = [0.47, -1.12, -1.24, 0.0]
+left  = [0.25, 0, 0, -2.018, 0, 0, 0]
+right = [0.25, 0, 0, -2.018, 0, 0, 0]
+```
+
+During reset, OCS2 commands remain blocked and chassis velocity is zero. A
+high level held over several VR frames does not retrigger. After completion or
+timeout, commands remain blocked until the VR mode leaves 0 and then re-enters
+mode 0. After the three targets settle, the adapter commands a new FSM=3 OCS2
+session and waits another 0.5 seconds before initializing the 8-degree
+reference from the latest measured joint state and opening the robot command
+gate. This prevents a pre-reset policy from being replayed after reset. In
+dry-run, reset state and logs operate but official motion messages are not
+published.
+
 Edit environment overrides before starting, for example:
 
 ```bash
@@ -52,6 +89,12 @@ export R1PRO_REAL_MOTION_ENABLED=true
 export R1PRO_REAL_DRY_RUN=false
 export R1PRO_COMPENSATE_BODY_TO_BASE=false
 export R1PRO_MAX_JOINT_STEP_DEG=8.0
+export R1PRO_RESET_TOLERANCE_DEG=2.0
+export R1PRO_RESET_STABLE_DURATION_SEC=0.5
+export R1PRO_RESET_TIMEOUT_SEC=15.0
+export R1PRO_RESET_MAX_SPEED_DEG_S=20.0
+export R1PRO_VR_TARGET_READY_DELAY_SEC=0.5
+export R1PRO_OCS_REARM_SETTLE_SEC=0.5
 ```
 
 The real OCS2 launcher isolates its local model description on

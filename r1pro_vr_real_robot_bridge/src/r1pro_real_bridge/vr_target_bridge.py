@@ -3,18 +3,33 @@
 import importlib.util
 import math
 import os
+import time
 from pathlib import Path
 
 import rclpy
 from geometry_msgs.msg import Pose, PoseStamped
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import Bool
 from teleoperation_msg_ros2.msg import VrPose
+
+from .core import TargetReadyDelay
 
 
 REFERENCE = Path(os.environ["R1PRO_VR_ISAAC_BRIDGE"]) / "scripts/vr_pose_to_isaac_targets.py"
 spec = importlib.util.spec_from_file_location("validated_vr_math", REFERENCE)
 vr_math = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vr_math)
+READY_QOS = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+# In the Quest controller's anchor-local frame, X/Y tilt follow the inverse
+# convention validated by the original bridge while longitudinal Z twist uses
+# the opposite sign. Conjugating by this proper 180-degree basis rotation
+# applies exactly that (-X, -Y, +Z) axial-vector mapping without Euler angles.
+CONTROLLER_ROTATION_SIGNS = [
+    [-1.0, 0.0, 0.0],
+    [0.0, -1.0, 0.0],
+    [0.0, 0.0, 1.0],
+]
 
 
 def pose_tuple(msg):
@@ -26,16 +41,22 @@ class RealVrTargetBridge(Node):
     def __init__(self):
         super().__init__("r1pro_real_vr_target_bridge")
         self.declare_parameter("target_rate_hz", 20.0)
+        self.declare_parameter("target_ready_delay_sec", 0.5)
         self.current = {side: None for side in ("left", "right", "body")}
         self.target_anchor = dict(self.current)
         self.last_target = dict(self.current)
         self.vr_anchor = None
         self.latest_vr = None
         self.previous_mode = None
+        self.ready_delay = TargetReadyDelay(
+            float(self.get_parameter("target_ready_delay_sec").value))
+        self.targets_ready = False
         self.target_publishers = {
             side: self.create_publisher(Pose, f"/{side}_target", 1)
             for side in self.current
         }
+        self.ready_pub = self.create_publisher(
+            Bool, "/r1pro/real/vr_targets_ready", READY_QOS)
         for side in self.current:
             self.create_subscription(
                 PoseStamped, f"/{side}_current_pose",
@@ -43,6 +64,7 @@ class RealVrTargetBridge(Node):
         self.create_subscription(VrPose, "/vr_pose", self.vr_cb, 10)
         self.create_timer(1.0 / float(self.get_parameter("target_rate_hz").value),
                           self.publish_targets)
+        self.publish_ready(False)
 
     def current_cb(self, side, msg):
         value = pose_tuple(msg)
@@ -71,12 +93,42 @@ class RealVrTargetBridge(Node):
         delta = vr_math.map_vector(tuple(float(p[i]) - float(p0[i]) for i in range(3)))
         anchor = self.target_anchor[side]
         position = tuple(anchor[i] + delta[i] for i in range(3))
-        r_delta_vr = vr_math.mat_mul(vr_math.quat_matrix(q0),
-                                     vr_math.transpose(vr_math.quat_matrix(q)))
+        r_anchor_vr = vr_math.quat_matrix(q0)
+        r_current_vr = vr_math.quat_matrix(q)
+        r_local_vr = vr_math.mat_mul(vr_math.transpose(r_anchor_vr), r_current_vr)
+        r_local_vr = vr_math.mat_mul(
+            vr_math.mat_mul(CONTROLLER_ROTATION_SIGNS, r_local_vr),
+            CONTROLLER_ROTATION_SIGNS,
+        )
+        r_delta_vr = vr_math.mat_mul(
+            vr_math.mat_mul(r_anchor_vr, r_local_vr),
+            vr_math.transpose(r_anchor_vr),
+        )
         rotation = vr_math.mat_mul(
             vr_math.mat_mul(vr_math.C, r_delta_vr), vr_math.transpose(vr_math.C))
         rotation = vr_math.mat_mul(rotation, vr_math.quat_matrix(anchor[3:]))
         return position + vr_math.matrix_quat(rotation)
+
+    def publish_ready(self, ready):
+        ready = bool(ready)
+        if ready == self.targets_ready and ready:
+            return
+        self.targets_ready = ready
+        msg = Bool()
+        msg.data = ready
+        self.ready_pub.publish(msg)
+
+    def publish_pose(self, side, value):
+        self.last_target[side] = value
+        msg = Pose()
+        (msg.position.x, msg.position.y, msg.position.z,
+         msg.orientation.x, msg.orientation.y,
+         msg.orientation.z, msg.orientation.w) = value
+        self.target_publishers[side].publish(msg)
+
+    def publish_current_targets(self):
+        for side, value in self.current.items():
+            self.publish_pose(side, value)
 
     def publish_targets(self):
         if self.latest_vr is None or not all(self.current.values()):
@@ -85,16 +137,37 @@ class RealVrTargetBridge(Node):
         if vr is None:
             return
         mode = self.latest_vr["control_mode"]
-        previous = self.previous_mode
         self.previous_mode = mode
+        entered_mode0, ready = self.ready_delay.update(mode, time.monotonic())
         if mode != 0:
             self.vr_anchor = None
+            self.publish_ready(False)
             return
-        if previous != 0 or self.vr_anchor is None:
+        if entered_mode0 or self.vr_anchor is None:
             self.vr_anchor = vr
             self.target_anchor = dict(self.current)
             self.last_target = dict(self.current)
-            self.get_logger().info("mode 0 anchored to current real-robot poses")
+            self.publish_current_targets()
+            self.publish_ready(False)
+            self.get_logger().info(
+                "mode 0 anchored to current real-robot poses; OCS2 output remains "
+                "blocked during target settling")
+            return
+        if not ready:
+            # Ignore controller motion during the mode transition and keep all
+            # three targets coincident with the latest measured robot poses.
+            self.vr_anchor = vr
+            self.target_anchor = dict(self.current)
+            self.publish_current_targets()
+            self.publish_ready(False)
+            return
+        if not self.targets_ready:
+            self.vr_anchor = vr
+            self.target_anchor = dict(self.current)
+            self.publish_current_targets()
+            self.publish_ready(True)
+            self.get_logger().info(
+                "VR targets ready after anchor settling; mode 0 command gate may open")
             return
         for side in self.current:
             if side == "left" and self.latest_vr["left_disconnect"]:
@@ -102,12 +175,7 @@ class RealVrTargetBridge(Node):
             if side == "right" and self.latest_vr["right_disconnect"]:
                 continue
             value = self.mapped_pose(side, vr[side])
-            self.last_target[side] = value
-            msg = Pose()
-            (msg.position.x, msg.position.y, msg.position.z,
-             msg.orientation.x, msg.orientation.y,
-             msg.orientation.z, msg.orientation.w) = value
-            self.target_publishers[side].publish(msg)
+            self.publish_pose(side, value)
 
 
 def main():

@@ -64,6 +64,6 @@ until timeout 5s ros2 control list_controllers 2>/dev/null | sed $'s/\033\\[[0-9
 done
 echo "[INFO] OCS2 controller is active; allowing ${R1PRO_OCS2_SETTLE_SECONDS}s for odom/DDS discovery"
 sleep "$R1PRO_OCS2_SETTLE_SECONDS"
-python3 "$R1PRO_WBC_ROOT/scripts/arm_ocs2_spheres.py" --direct
-echo "[PASS] Real 21D BODY_TRACKING OCS2 is active"
+echo "[PASS] Real 21D controller is loaded; FSM transitions are owned by start_real_bridge.sh"
+echo "[INFO] mode2 keeps FSM=2 HOLD; mode0 target handshake will request a fresh FSM=3 session"
 wait "$LAUNCH_PID"
