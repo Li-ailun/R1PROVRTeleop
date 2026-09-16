@@ -9,6 +9,15 @@ ros2 run teleoperation_ros2 vr_vr_data_receiver_node \
 -p enable_engage_by_operator:=false"'
 ```
 
+
+读取Vrpos
+cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
+source ./scripts/source_env.sh
+
+ros2 topic echo /vr_pose
+
+
+
 source /opt/ros/humble/setup.bash
 source /home/nvidia/galaxea/install/setup.bash
 source /home/nvidia/galaxea/sdk/setup.bash

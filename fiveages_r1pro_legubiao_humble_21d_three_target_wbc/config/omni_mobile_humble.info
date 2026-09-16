@@ -235,18 +235,18 @@ inputCost
          (3,3)   1.0       ; torso_joint4
          (4,4)   0.11        ; left_arm_joint1
          (5,5)   0.11        ; left_arm_joint2
-         (6,6)   0.11        ; left_arm_joint3
+         (6,6)   0.20        ; left_arm_joint3: discourage shoulder-roll-first motion
          (7,7)   0.02        ; left_arm_joint4: strongly prefer elbow flexion
          (8,8)   0.11        ; left_arm_joint5
          (9,9)   0.11        ; left_arm_joint6
-         (10,10)  0.60       ; left_arm_joint7: strongly discourage wrist-first motion
+         (10,10)  1.00       ; left_arm_joint7: strongly discourage wrist-first motion
          (11,11)   0.11       ; right_arm_joint1
          (12,12)   0.11       ; right_arm_joint2
-         (13,13)   0.11       ; right_arm_joint3
+         (13,13)   0.20       ; right_arm_joint3: discourage shoulder-roll-first motion
          (14,14)  0.02       ; right_arm_joint4: strongly prefer elbow flexion
          (15,15)   0.11       ; right_arm_joint5
          (16,16)   0.11       ; right_arm_joint6
-         (17,17)  0.60       ; right_arm_joint7: strongly discourage wrist-first motion
+         (17,17)  1.00       ; right_arm_joint7: strongly discourage wrist-first motion
     }
   }
 }
