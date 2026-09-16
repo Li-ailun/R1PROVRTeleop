@@ -102,6 +102,7 @@ Thumbs.db
 
 core
 core.*
+!r1pro_vr_real_robot_bridge/src/r1pro_real_bridge/core.py
 
 
 # ------------------------------------------------------------
