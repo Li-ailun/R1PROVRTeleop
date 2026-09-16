@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Runtime / generated artifacts
+cache/
+logs/
+log/
+build/
+install/
+
+# Native build products
+*.so
+*.o
+*.a
+
+# Runtime locks
+*.lock
