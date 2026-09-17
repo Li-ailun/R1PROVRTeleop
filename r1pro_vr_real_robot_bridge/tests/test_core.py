@@ -9,6 +9,7 @@ from r1pro_real_bridge.core import (
     FreshnessPolicy,
     JointStepGuard,
     ResetController,
+    BaseMotionHysteresis,
     TargetReadyDelay,
     OcsRearmGate,
     RESET_JOINT_POSITIONS,
@@ -302,6 +303,64 @@ class TargetReadyDelayTests(unittest.TestCase):
         self.assertEqual(gate.update(2, 1.51), (False, False))
         self.assertEqual(gate.update(0, 2.0), (True, False))
 
+
+class BaseMotionHysteresisTests(unittest.TestCase):
+    def setUp(self):
+        self.filter = BaseMotionHysteresis(
+            release_linear_mps=0.04,
+            release_angular_rps=0.08,
+            release_duration_sec=0.10,
+            stop_linear_mps=0.02,
+            stop_angular_rps=0.04,
+            stop_duration_sec=0.15,
+        )
+
+    def test_near_zero_and_direction_flips_remain_exactly_zero(self):
+        self.assertEqual(self.filter.update(0.019, 0.0, 0.0, 0.0),
+                         (0.0, 0.0, 0.0))
+        self.assertEqual(self.filter.update(-0.019, 0.0, 0.0, 0.2),
+                         (0.0, 0.0, 0.0))
+        self.assertEqual(self.filter.state, "STOPPED")
+
+    def test_short_release_spike_does_not_move_base(self):
+        self.assertEqual(self.filter.update(0.05, 0.0, 0.0, 0.0),
+                         (0.0, 0.0, 0.0))
+        self.assertEqual(self.filter.update(0.01, 0.0, 0.0, 0.05),
+                         (0.0, 0.0, 0.0))
+        self.assertEqual(self.filter.update(0.05, 0.0, 0.0, 0.11),
+                         (0.0, 0.0, 0.0))
+
+    def test_sustained_translation_releases_after_one_tenth_second(self):
+        self.filter.update(0.05, 0.0, 0.0, 1.0)
+        self.assertEqual(self.filter.update(0.05, 0.0, 0.0, 1.09),
+                         (0.0, 0.0, 0.0))
+        self.assertEqual(self.filter.update(0.05, 0.0, 0.0, 1.10),
+                         (0.05, 0.0, 0.0))
+        self.assertEqual(self.filter.state, "MOVING")
+
+    def test_sustained_rotation_can_release_independently(self):
+        self.filter.update(0.0, 0.0, 0.09, 1.0)
+        self.assertEqual(self.filter.update(0.0, 0.0, 0.09, 1.10),
+                         (0.0, 0.0, 0.09))
+
+    def test_moving_state_stops_only_after_low_speed_is_sustained(self):
+        self.filter.update(0.05, 0.0, 0.0, 1.0)
+        self.filter.update(0.05, 0.0, 0.0, 1.10)
+        self.assertEqual(self.filter.update(0.01, 0.0, 0.0, 1.20),
+                         (0.0, 0.0, 0.0))
+        self.assertEqual(self.filter.update(-0.01, 0.0, 0.0, 1.34),
+                         (0.0, 0.0, 0.0))
+        self.assertEqual(self.filter.update(0.01, 0.0, 0.0, 1.35),
+                         (0.0, 0.0, 0.0))
+        self.assertEqual(self.filter.state, "STOPPED")
+
+    def test_force_stop_clears_pending_and_moving_state(self):
+        self.filter.update(0.05, 0.0, 0.0, 1.0)
+        self.filter.update(0.05, 0.0, 0.0, 1.10)
+        self.filter.force_stop()
+        self.assertEqual(self.filter.state, "STOPPED")
+        self.assertEqual(self.filter.update(0.05, 0.0, 0.0, 2.0),
+                         (0.0, 0.0, 0.0))
 
 class ResetMotionTests(unittest.TestCase):
     def test_reset_target_is_ramped_at_configured_speed(self):

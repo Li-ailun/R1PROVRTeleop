@@ -11,7 +11,8 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, Int32, String
 from teleoperation_msg_ros2.msg import VrPose
 
-from .core import (FreshnessPolicy, JointStepGuard, MODEL_JOINT_NAMES,
+from .core import (BaseMotionHysteresis, FreshnessPolicy, JointStepGuard,
+                   MODEL_JOINT_NAMES,
                    OcsRearmGate, RESET_JOINT_POSITIONS, ResetController,
                    apply_joint_step_safety, evaluate_gate,
                    evaluate_vr_mode,
@@ -37,6 +38,12 @@ class RealCommandAdapter(Node):
         self.declare_parameter("reset_timeout_sec", 15.0)
         self.declare_parameter("reset_max_speed_deg_s", 20.0)
         self.declare_parameter("ocs_rearm_settle_sec", 0.0)
+        self.declare_parameter("base_release_linear_mps", 0.04)
+        self.declare_parameter("base_release_angular_rps", 0.08)
+        self.declare_parameter("base_release_duration_sec", 0.10)
+        self.declare_parameter("base_stop_linear_mps", 0.02)
+        self.declare_parameter("base_stop_angular_rps", 0.04)
+        self.declare_parameter("base_stop_duration_sec", 0.15)
         self.motion_enabled = bool(self.get_parameter("motion_enabled").value)
         self.dry_run = bool(self.get_parameter("dry_run").value)
         self.policy = FreshnessPolicy(
@@ -53,6 +60,19 @@ class RealCommandAdapter(Node):
             float(self.get_parameter("reset_max_speed_deg_s").value))
         self.ocs_rearm = OcsRearmGate(
             float(self.get_parameter("ocs_rearm_settle_sec").value))
+        self.base_motion_filter = BaseMotionHysteresis(
+            release_linear_mps=float(
+                self.get_parameter("base_release_linear_mps").value),
+            release_angular_rps=float(
+                self.get_parameter("base_release_angular_rps").value),
+            release_duration_sec=float(
+                self.get_parameter("base_release_duration_sec").value),
+            stop_linear_mps=float(
+                self.get_parameter("base_stop_linear_mps").value),
+            stop_angular_rps=float(
+                self.get_parameter("base_stop_angular_rps").value),
+            stop_duration_sec=float(
+                self.get_parameter("base_stop_duration_sec").value))
         self.state_stamps = {}
         self.command_stamps = {}
         self.fsm_state = None
@@ -66,6 +86,8 @@ class RealCommandAdapter(Node):
         self.last_fsm_command = None
         self.last_fsm_command_at = None
         self.last_gate = None
+        self.last_base_motion_state = None
+        self.last_base_motion_state_at = None
         self.tick = 0
 
         self.base_pub = self.create_publisher(
@@ -77,6 +99,8 @@ class RealCommandAdapter(Node):
         self.right_pub = self.create_publisher(
             JointState, "/motion_target/target_joint_state_arm_right", 10)
         self.gate_pub = self.create_publisher(String, "/r1pro/real/gate_state", 1)
+        self.base_motion_state_pub = self.create_publisher(
+            String, "/r1pro/real/base_motion_state", 1)
         self.fsm_command_pub = self.create_publisher(Int32, "/fsm_command", 10)
         self.create_subscription(JointState, "/isaac/joint_command", self.command_cb, 10)
         self.create_subscription(Twist, "/cmd_vel", self.base_cb, 10)
@@ -196,10 +220,27 @@ class RealCommandAdapter(Node):
         return msg
 
     def publish_zero_base(self):
+        self.base_motion_filter.force_stop()
+        self.publish_base_motion_state()
         msg = TwistStamped()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = "base_link"
         self.base_pub.publish(msg)
+
+    def publish_base_motion_state(self, now=None):
+        now = time.monotonic() if now is None else float(now)
+        state = self.base_motion_filter.state
+        if (state == self.last_base_motion_state
+                and self.last_base_motion_state_at is not None
+                and now - self.last_base_motion_state_at < 0.5):
+            return
+        if state != self.last_base_motion_state:
+            self.get_logger().info(f"Base-motion hysteresis state={state}")
+        msg = String()
+        msg.data = state
+        self.base_motion_state_pub.publish(msg)
+        self.last_base_motion_state = state
+        self.last_base_motion_state_at = now
 
     def publish_commands(self):
         now = time.monotonic()
@@ -363,11 +404,21 @@ class RealCommandAdapter(Node):
             return
         self.tick += 1
         if self.tick % 2:
+            self.publish_base_motion_state(now)
             return
+        previous_base_state = self.base_motion_filter.state
+        vx, vy, wz = self.base_motion_filter.update(
+            self.latest_base.linear.x, self.latest_base.linear.y,
+            self.latest_base.angular.z, now)
+        if self.base_motion_filter.state != previous_base_state:
+            self.last_base_motion_state = None
+        self.publish_base_motion_state(now)
         msg = TwistStamped()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = "base_link"
-        msg.twist = self.latest_base
+        msg.twist.linear.x = vx
+        msg.twist.linear.y = vy
+        msg.twist.angular.z = wz
         self.base_pub.publish(msg)
 
     def destroy_node(self):

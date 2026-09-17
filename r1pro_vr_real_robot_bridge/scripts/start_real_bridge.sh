@@ -5,7 +5,7 @@ source "$ROOT/scripts/source_env.sh"
 exec 9>"$ROOT/cache/locks/real_bridge.lock"
 flock -n 9 || { echo "[ERROR] Real bridge is already running." >&2; exit 1; }
 
-for topic in /localization/odom_results /hdas/feedback_torso /hdas/feedback_arm_left /hdas/feedback_arm_right; do
+for topic in /localization/odom_results /hdas/feedback_torso /hdas/feedback_arm_left /hdas/feedback_arm_right /hdas/feedback_gripper_left /hdas/feedback_gripper_right; do
   info="$(timeout 5s ros2 topic info "$topic" 2>&1 || true)"
   grep -Eq 'Publisher count: [1-9]' <<<"$info" || { echo "[ERROR] $topic has no publisher" >&2; exit 1; }
 done
@@ -29,9 +29,25 @@ python3 -m r1pro_real_bridge.command_adapter --ros-args \
   -p reset_stable_duration_sec:="$R1PRO_RESET_STABLE_DURATION_SEC" \
   -p reset_timeout_sec:="$R1PRO_RESET_TIMEOUT_SEC" \
   -p reset_max_speed_deg_s:="$R1PRO_RESET_MAX_SPEED_DEG_S" \
-  -p ocs_rearm_settle_sec:="$R1PRO_OCS_REARM_SETTLE_SEC" & PIDS+=("$!")
+  -p ocs_rearm_settle_sec:="$R1PRO_OCS_REARM_SETTLE_SEC" \
+  -p base_release_linear_mps:="$R1PRO_BASE_RELEASE_LINEAR_MPS" \
+  -p base_release_angular_rps:="$R1PRO_BASE_RELEASE_ANGULAR_RPS" \
+  -p base_release_duration_sec:="$R1PRO_BASE_RELEASE_DURATION_SEC" \
+  -p base_stop_linear_mps:="$R1PRO_BASE_STOP_LINEAR_MPS" \
+  -p base_stop_angular_rps:="$R1PRO_BASE_STOP_ANGULAR_RPS" \
+  -p base_stop_duration_sec:="$R1PRO_BASE_STOP_DURATION_SEC" & PIDS+=("$!")
 python3 -m r1pro_real_bridge.vr_target_bridge --ros-args \
   -p target_ready_delay_sec:="$R1PRO_VR_TARGET_READY_DELAY_SEC" & PIDS+=("$!")
+python3 -m r1pro_real_bridge.gripper_adapter --ros-args \
+  -p motion_enabled:="$R1PRO_REAL_MOTION_ENABLED" \
+  -p dry_run:="$R1PRO_REAL_DRY_RUN" \
+  -p closed_threshold:="$R1PRO_GRIPPER_CLOSED_THRESHOLD" \
+  -p open_threshold:="$R1PRO_GRIPPER_OPEN_THRESHOLD" \
+  -p closed_target:="$R1PRO_GRIPPER_CLOSED_TARGET" \
+  -p open_target:="$R1PRO_GRIPPER_OPEN_TARGET" \
+  -p feedback_timeout_sec:="$R1PRO_GRIPPER_FEEDBACK_TIMEOUT_SEC" \
+  -p command_rate_hz:="$R1PRO_GRIPPER_COMMAND_RATE_HZ" \
+  -p command_timeout_sec:="$R1PRO_GRIPPER_COMMAND_TIMEOUT_SEC" & PIDS+=("$!")
 
 echo "[PASS] Real bridge processes started (dry_run=$R1PRO_REAL_DRY_RUN, motion_enabled=$R1PRO_REAL_MOTION_ENABLED)"
 echo "[INFO] No Isaac process is used; /isaac/joint_* are internal TopicBasedSystem compatibility ports only."

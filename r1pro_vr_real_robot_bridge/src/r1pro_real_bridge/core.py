@@ -224,6 +224,73 @@ class TargetReadyDelay:
         return entered_mode0, ready
 
 
+class BaseMotionHysteresis:
+    """Suppress physically meaningless near-zero mobile-base commands."""
+
+    def __init__(self, *, release_linear_mps, release_angular_rps,
+                 release_duration_sec, stop_linear_mps, stop_angular_rps,
+                 stop_duration_sec):
+        self.release_linear_mps = float(release_linear_mps)
+        self.release_angular_rps = float(release_angular_rps)
+        self.release_duration_sec = float(release_duration_sec)
+        self.stop_linear_mps = float(stop_linear_mps)
+        self.stop_angular_rps = float(stop_angular_rps)
+        self.stop_duration_sec = float(stop_duration_sec)
+        values = (self.release_linear_mps, self.release_angular_rps,
+                  self.release_duration_sec, self.stop_linear_mps,
+                  self.stop_angular_rps, self.stop_duration_sec)
+        if not all(math.isfinite(value) and value > 0.0 for value in values):
+            raise ValueError("base-motion hysteresis parameters must be positive and finite")
+        if (self.release_linear_mps <= self.stop_linear_mps
+                or self.release_angular_rps <= self.stop_angular_rps):
+            raise ValueError("base-motion release thresholds must exceed stop thresholds")
+        self.state = "STOPPED"
+        self.release_since = None
+        self.stop_since = None
+
+    def force_stop(self):
+        self.state = "STOPPED"
+        self.release_since = None
+        self.stop_since = None
+
+    def update(self, vx, vy, wz, now):
+        command = (float(vx), float(vy), float(wz))
+        now = float(now)
+        if not all(math.isfinite(value) for value in command) or not math.isfinite(now):
+            self.force_stop()
+            return (0.0, 0.0, 0.0)
+        linear = math.hypot(command[0], command[1])
+
+        if self.state == "STOPPED":
+            above_release = (linear > self.release_linear_mps
+                             or abs(command[2]) > self.release_angular_rps)
+            if not above_release:
+                self.release_since = None
+                return (0.0, 0.0, 0.0)
+            if self.release_since is None:
+                self.release_since = now
+                return (0.0, 0.0, 0.0)
+            if now < self.release_since + self.release_duration_sec:
+                return (0.0, 0.0, 0.0)
+            self.state = "MOVING"
+            self.release_since = None
+            self.stop_since = None
+            return command
+
+        below_stop = (linear < self.stop_linear_mps
+                      and abs(command[2]) < self.stop_angular_rps)
+        if not below_stop:
+            self.stop_since = None
+            return command
+        if self.stop_since is None:
+            self.stop_since = now
+            return (0.0, 0.0, 0.0)
+        if now < self.stop_since + self.stop_duration_sec:
+            return (0.0, 0.0, 0.0)
+        self.force_stop()
+        return (0.0, 0.0, 0.0)
+
+
 class OcsRearmGate:
     """Force HOLD and a fresh OCS2 session after a physical reset."""
 

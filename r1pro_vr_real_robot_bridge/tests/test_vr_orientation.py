@@ -42,6 +42,43 @@ class VrOrientationMappingTests(unittest.TestCase):
                                  f"[{row},{column}]"),
                         )
 
+    def test_body_uses_the_validated_isaac_orientation_delta(self):
+        bridge = object.__new__(RealVrTargetBridge)
+        identity_pose = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+        bridge.vr_anchor = {
+            "body": ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)),
+        }
+        bridge.target_anchor = {"body": identity_pose}
+        angle = math.radians(20.0)
+        half_sine = math.sin(angle / 2.0)
+        half_cosine = math.cos(angle / 2.0)
+        cases = (
+            ((half_sine, 0.0, 0.0, half_cosine), "local X"),
+            ((0.0, half_sine, 0.0, half_cosine), "local Y"),
+            ((0.0, 0.0, half_sine, half_cosine), "local Z"),
+        )
+
+        for current_q, label in cases:
+            # This is the exact orientation delta used by the validated Isaac
+            # HMD bridge: R0 * R_current^T, followed by the common VR-to-robot
+            # basis conversion.  With an identity R0 it is the inverse of the
+            # current HMD rotation on every local axis.
+            expected = vr_math.mat_mul(
+                vr_math.mat_mul(
+                    vr_math.C,
+                    vr_math.transpose(vr_math.quat_matrix(current_q)),
+                ),
+                vr_math.transpose(vr_math.C),
+            )
+            mapped = bridge.mapped_pose("body", ((0.0, 0.0, 0.0), current_q))
+            actual = vr_math.quat_matrix(mapped[3:])
+            for row in range(3):
+                for column in range(3):
+                    self.assertAlmostEqual(
+                        actual[row][column], expected[row][column], places=9,
+                        msg=f"body {label} direction differs at [{row},{column}]",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

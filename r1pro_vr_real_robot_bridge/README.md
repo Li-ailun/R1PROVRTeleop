@@ -97,6 +97,12 @@ export R1PRO_RESET_TIMEOUT_SEC=15.0
 export R1PRO_RESET_MAX_SPEED_DEG_S=20.0
 export R1PRO_VR_TARGET_READY_DELAY_SEC=0.5
 export R1PRO_OCS_REARM_SETTLE_SEC=0.0
+export R1PRO_BASE_RELEASE_LINEAR_MPS=0.04
+export R1PRO_BASE_RELEASE_ANGULAR_RPS=0.08
+export R1PRO_BASE_RELEASE_DURATION_SEC=0.10
+export R1PRO_BASE_STOP_LINEAR_MPS=0.02
+export R1PRO_BASE_STOP_ANGULAR_RPS=0.04
+export R1PRO_BASE_STOP_DURATION_SEC=0.15
 ```
 
 The real OCS2 launcher isolates its local model description on
@@ -157,3 +163,41 @@ Terminal 3 (optional):
 
 Keep `R1PRO_REAL_MOTION_ENABLED=false` for the first observation-only run.
 Only enable it after confirming the normalized 18D feedback and OCS2 policy.
+
+The real command adapter also applies a base-motion hysteresis to the OCS2
+Twist before publishing it to the W1 chassis. OCS2 continues solving against
+the real odometry; only near-zero execution commands are replaced by exact
+zero so tiny sign changes cannot make the three steering modules hunt between
+directions. From STOPPED, motion is released only after translation exceeds
+0.04 m/s or rotation exceeds 0.08 rad/s for 0.10 s. From MOVING, it returns to
+STOPPED after translation remains below 0.02 m/s and rotation remains below
+0.04 rad/s for 0.15 s; exact zero is sent throughout that confirmation window.
+`monitor.sh` reports the raw OCS2 Twist, the command actually sent, and the
+STOPPED/MOVING state. It also reports BodyTarget and `torso_link4` world-frame
+roll/pitch/yaw, base odometry yaw, `link4-base` relative yaw, and
+`target-link4` yaw tracking error. These fields distinguish an inverted HMD
+target from an opposite torso compensation chosen by the whole-body solver.
+
+## VR gripper toggle
+
+The real bridge controls each gripper independently from the rising edge of
+`left_gripper_close` or `right_gripper_close` in `/vr_pose`. Toggles are
+accepted only in `control_mode=0`; a button held while entering mode 0 must be
+released and pressed again. Feedback below 30 is classified as closed and
+toggles to target 100, while feedback above 50 is classified as open and
+toggles to target 0. The 30--50 transition band retains the most recent stable
+classification; without stable history the edge is rejected.
+
+Commands use the official `sensor_msgs/msg/JointState.position[0]` interface:
+
+```text
+/motion_target/target_position_gripper_left
+/motion_target/target_position_gripper_right
+```
+
+The selected target is repeated at 30 Hz until feedback confirms completion or
+the 3-second timeout expires. Leaving mode 0 cancels an unfinished command.
+`dry_run=true` and `motion_enabled=false` preserve all detection/status logic
+but suppress the official command topics. Thresholds, targets, freshness,
+rate, and timeout are configurable with the `R1PRO_GRIPPER_*` variables in
+`config/real_robot.env`.
