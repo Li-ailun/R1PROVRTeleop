@@ -183,10 +183,9 @@ target from an opposite torso compensation chosen by the whole-body solver.
 The real bridge controls each gripper independently from the rising edge of
 `left_gripper_close` or `right_gripper_close` in `/vr_pose`. Toggles are
 accepted only in `control_mode=0`; a button held while entering mode 0 must be
-released and pressed again. Feedback below 30 is classified as closed and
+released and pressed again. Feedback at or below 50 is classified as closed and
 toggles to target 100, while feedback above 50 is classified as open and
-toggles to target 0. The 30--50 transition band retains the most recent stable
-classification; without stable history the edge is rejected.
+toggles to target 0. There is no hysteresis or unclassified transition range.
 
 Commands use the official `sensor_msgs/msg/JointState.position[0]` interface:
 

@@ -6,7 +6,7 @@ from r1pro_real_bridge.gripper_core import GripperToggleController
 class GripperToggleControllerTests(unittest.TestCase):
     def make_controller(self):
         return GripperToggleController(
-            closed_threshold=30.0,
+            closed_threshold=50.0,
             open_threshold=50.0,
             closed_target=0.0,
             open_target=100.0,
@@ -43,19 +43,19 @@ class GripperToggleControllerTests(unittest.TestCase):
         control.update_button(False, 0, 1.03)
         self.assertEqual(control.update_button(True, 0, 1.04), 100.0)
 
-    def test_middle_feedback_uses_last_stable_classification(self):
+    def test_exact_threshold_is_classified_as_closed(self):
         control = self.make_controller()
-        control.observe_feedback(10.0, 1.0)
-        control.observe_feedback(40.0, 1.1)
+        control.observe_feedback(50.0, 1.1)
+        self.assertEqual(control.stable_state, "CLOSED")
         control.update_button(False, 0, 1.11)
         self.assertEqual(control.update_button(True, 0, 1.12), 100.0)
 
-    def test_middle_feedback_without_stable_history_rejects_toggle(self):
+    def test_values_immediately_below_and_above_fifty_are_classified(self):
         control = self.make_controller()
-        control.observe_feedback(40.0, 1.0)
-        control.update_button(False, 0, 1.01)
-        self.assertIsNone(control.update_button(True, 0, 1.02))
-        self.assertEqual(control.last_rejection, "feedback_state_unknown")
+        control.observe_feedback(49.9, 1.0)
+        self.assertEqual(control.stable_state, "CLOSED")
+        control.observe_feedback(50.1, 1.1)
+        self.assertEqual(control.stable_state, "OPEN")
 
     def test_stale_feedback_rejects_toggle(self):
         control = self.make_controller()

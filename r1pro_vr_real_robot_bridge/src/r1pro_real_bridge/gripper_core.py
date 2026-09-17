@@ -14,8 +14,8 @@ class GripperToggleController:
         self.feedback_timeout_sec = float(feedback_timeout_sec)
         self.command_period_sec = 1.0 / float(command_rate_hz)
         self.command_timeout_sec = float(command_timeout_sec)
-        if not self.closed_threshold < self.open_threshold:
-            raise ValueError("closed threshold must be below open threshold")
+        if self.closed_threshold > self.open_threshold:
+            raise ValueError("closed threshold must not exceed open threshold")
         if min(self.feedback_timeout_sec, self.command_period_sec,
                self.command_timeout_sec) <= 0.0:
             raise ValueError("gripper timing parameters must be positive")
@@ -36,7 +36,7 @@ class GripperToggleController:
             raise ValueError("gripper feedback must be finite")
         self.last_feedback = position
         self.last_feedback_at = now
-        if position < self.closed_threshold:
+        if position <= self.closed_threshold:
             self.stable_state = "CLOSED"
         elif position > self.open_threshold:
             self.stable_state = "OPEN"
@@ -44,7 +44,7 @@ class GripperToggleController:
         if ((self.pending_target == self.open_target
              and position > self.open_threshold)
                 or (self.pending_target == self.closed_target
-                    and position < self.closed_threshold)):
+                    and position <= self.closed_threshold)):
             self.pending_target = None
             self.command_started_at = None
             self.last_publish_at = None

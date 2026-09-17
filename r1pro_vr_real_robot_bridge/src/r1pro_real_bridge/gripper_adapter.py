@@ -17,7 +17,7 @@ class RealGripperAdapter(Node):
         defaults = {
             "motion_enabled": False,
             "dry_run": True,
-            "closed_threshold": 30.0,
+            "closed_threshold": 50.0,
             "open_threshold": 50.0,
             "closed_target": 0.0,
             "open_target": 100.0,

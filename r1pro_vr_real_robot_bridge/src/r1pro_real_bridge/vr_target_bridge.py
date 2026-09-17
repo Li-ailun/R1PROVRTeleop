@@ -35,20 +35,6 @@ def pose_tuple(msg):
     return (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
 
 
-def invert_local_y_twist(rotation):
-    """Invert only the local-Y twist while preserving the swing rotation."""
-    qx, qy, qz, qw = vr_math.matrix_quat(rotation)
-    twist_norm = math.hypot(qy, qw)
-    if twist_norm < 1.0e-9:
-        # At the swing/twist singularity the Y twist is undefined.  Preserve
-        # the finite input instead of introducing an arbitrary discontinuity.
-        return rotation
-    twist = (0.0, qy / twist_norm, 0.0, qw / twist_norm)
-    r_twist = vr_math.quat_matrix(twist)
-    r_swing = vr_math.mat_mul(rotation, vr_math.transpose(r_twist))
-    return vr_math.mat_mul(r_swing, vr_math.transpose(r_twist))
-
-
 class RealVrTargetBridge(Node):
     def __init__(self):
         super().__init__("r1pro_real_vr_target_bridge")
@@ -107,20 +93,23 @@ class RealVrTargetBridge(Node):
         position = tuple(anchor[i] + delta[i] for i in range(3))
         r_anchor_vr = vr_math.quat_matrix(q0)
         r_current_vr = vr_math.quat_matrix(q)
-        r_local_vr = vr_math.mat_mul(vr_math.transpose(r_anchor_vr), r_current_vr)
-        r_local_vr = vr_math.mat_mul(
-            vr_math.mat_mul(CONTROLLER_ROTATION_SIGNS, r_local_vr),
-            CONTROLLER_ROTATION_SIGNS,
-        )
         if side == "body":
-            # The HMD's pitch/roll conventions already match the real torso,
-            # but its local vertical-axis turn is opposite.  Swing/twist
-            # decomposition changes only that yaw component.
-            r_local_vr = invert_local_y_twist(r_local_vr)
-        r_delta_vr = vr_math.mat_mul(
-            vr_math.mat_mul(r_anchor_vr, r_local_vr),
-            vr_math.transpose(r_anchor_vr),
-        )
+            # The HMD drives torso_link4 with the same orientation delta that
+            # is already validated in Isaac.  Keep this independent from the
+            # real-controller correction used by the two hand targets.
+            r_delta_vr = vr_math.mat_mul(
+                r_anchor_vr, vr_math.transpose(r_current_vr))
+        else:
+            r_local_vr = vr_math.mat_mul(
+                vr_math.transpose(r_anchor_vr), r_current_vr)
+            r_local_vr = vr_math.mat_mul(
+                vr_math.mat_mul(CONTROLLER_ROTATION_SIGNS, r_local_vr),
+                CONTROLLER_ROTATION_SIGNS,
+            )
+            r_delta_vr = vr_math.mat_mul(
+                vr_math.mat_mul(r_anchor_vr, r_local_vr),
+                vr_math.transpose(r_anchor_vr),
+            )
         rotation = vr_math.mat_mul(
             vr_math.mat_mul(vr_math.C, r_delta_vr), vr_math.transpose(vr_math.C))
         rotation = vr_math.mat_mul(rotation, vr_math.quat_matrix(anchor[3:]))
