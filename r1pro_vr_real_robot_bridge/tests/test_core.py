@@ -157,6 +157,18 @@ class JointStepGuardTests(unittest.TestCase):
         self.assertFalse(guard.latched)
         self.assertIsNone(guard.check([0.1] * 18, MODEL_JOINT_NAMES))
 
+    def test_preview_rejects_unsafe_startup_frame_without_latching(self):
+        guard = JointStepGuard(8.0)
+        guard.reset([0.0] * 18)
+        candidate = [0.0] * 18
+        candidate[14] = math.radians(11.0)
+
+        violation = guard.preview(candidate, MODEL_JOINT_NAMES)
+
+        self.assertEqual(violation.joint_name, "right_joint4")
+        self.assertFalse(guard.latched)
+        self.assertIsNone(guard.violation)
+
     def test_repeated_fsm3_does_not_unlock_and_leave_then_reenter_uses_measurement(self):
         guard = JointStepGuard(8.0)
         initial = [0.0] * 18
@@ -303,7 +315,7 @@ class ResetMotionTests(unittest.TestCase):
         result = ramp_positions([0.0] * 18, [0.01] * 18, 1.0, 0.1)
         self.assertEqual(result, (0.01,) * 18)
 
-    def test_ocs_rearm_requires_hold_then_new_fsm3_and_settle(self):
+    def test_ocs_rearm_requires_hold_then_new_fsm3_and_safe_command(self):
         gate = OcsRearmGate(0.5)
         gate.begin()
         self.assertTrue(gate.blocks_commands)
@@ -313,9 +325,16 @@ class ResetMotionTests(unittest.TestCase):
         gate.observe_fsm(2, 2.1)
         self.assertEqual(gate.desired_fsm(True, False), 3)
         gate.observe_fsm(3, 3.0)
-        self.assertFalse(gate.update(3.49))
-        self.assertTrue(gate.update(3.5))
+        self.assertFalse(gate.update(3.01, initial_command_safe=False))
+        self.assertTrue(gate.update(3.01, initial_command_safe=True))
         self.assertFalse(gate.blocks_commands)
+
+    def test_zero_settle_rearm_opens_on_first_safe_fresh_command(self):
+        gate = OcsRearmGate(0.0)
+        gate.begin(current_fsm=2, now=1.0)
+        gate.observe_fsm(3, 2.0)
+        self.assertFalse(gate.update(2.0, initial_command_safe=False))
+        self.assertTrue(gate.update(2.01, initial_command_safe=True))
 
     def test_rearm_accepts_already_observed_hold_at_mode_boundary(self):
         gate = OcsRearmGate(0.5)

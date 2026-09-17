@@ -22,4 +22,12 @@ if grep -Fq 'body_current_pose_publisher_' "$SOURCE" "$HEADER"; then
   exit 1
 fi
 
+# A fresh real-robot OCS2 session must capture the elbow direction from the
+# same measured/HOLD state used for the posture nominal.
+if [[ "$(grep -Fc 'interface_->captureElbowDirectionReference(observation_.state, observation_.time);' "$SOURCE")" -ne 1 ]]; then
+  echo "overlay resetMpc does not capture exactly one elbow entry reference" >&2
+  exit 1
+fi
+grep -Fq 'posture nominal and elbow entry reference' "$SOURCE"
+
 echo "OCS2 real overlay freshness and single body-pose publisher tests OK"

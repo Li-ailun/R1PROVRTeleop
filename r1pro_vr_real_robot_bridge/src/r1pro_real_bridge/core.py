@@ -104,7 +104,8 @@ class JointStepGuard:
         self.fsm_state = new_state
         return reset_performed
 
-    def check(self, candidate: Sequence[float], names: Sequence[str]):
+    def preview(self, candidate: Sequence[float], names: Sequence[str]):
+        """Report an excessive step without changing the latch state."""
         values = _finite_vector("joint-step candidate", candidate, 18)
         if len(names) != 18:
             raise ValueError(f"joint-step names must contain 18 names, got {len(names)}")
@@ -117,12 +118,17 @@ class JointStepGuard:
                        for current, previous in zip(values, self.reference))
         index = max(range(18), key=deltas.__getitem__)
         if deltas[index] > self.max_step_rad:
-            self.violation = JointStepViolation(
+            return JointStepViolation(
                 str(names[index]), self.reference[index], values[index], deltas[index],
                 math.degrees(deltas[index]), self.max_step_deg)
-            self.latched = True
-            return self.violation
         return None
+
+    def check(self, candidate: Sequence[float], names: Sequence[str]):
+        violation = self.preview(candidate, names)
+        if violation is not None and not self.latched:
+            self.violation = violation
+            self.latched = True
+        return self.violation if self.latched else None
 
     def commit(self, candidate: Sequence[float]):
         if self.latched:
@@ -253,9 +259,9 @@ class OcsRearmGate:
         elif state == 3 and self.hold_observed and self.fsm3_since is None:
             self.fsm3_since = float(now)
 
-    def update(self, now: float) -> bool:
+    def update(self, now: float, initial_command_safe: bool = False) -> bool:
         if (self.blocks_commands and self.fsm3_since is not None
-                and float(now) - self.fsm3_since >= self.settle_sec):
+                and bool(initial_command_safe)):
             self.blocks_commands = False
             return True
         return False

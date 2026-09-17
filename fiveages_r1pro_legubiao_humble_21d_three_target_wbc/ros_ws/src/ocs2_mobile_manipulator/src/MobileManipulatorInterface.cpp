@@ -34,6 +34,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <pinocchio/multibody/joint/joint-composite.hpp>
 #include <pinocchio/multibody/model.hpp>
+#include <pinocchio/algorithm/frames.hpp>
+#include <pinocchio/algorithm/kinematics.hpp>
 
 #include "ocs2_mobile_manipulator/MobileManipulatorInterface.h"
 
@@ -56,6 +58,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ocs2_mobile_manipulator/constraint/BodyRelativeConstraint.h"
 #include "ocs2_mobile_manipulator/constraint/BodyPoseConstraint.h"
 #include "ocs2_mobile_manipulator/constraint/BodyWorkspaceConstraint.h"
+#include "ocs2_mobile_manipulator/constraint/ElbowDirectionConstraint.h"
 
 #include "ocs2_mobile_manipulator/constraint/MobileManipulatorSelfCollisionConstraint.h"
 #include "ocs2_mobile_manipulator/constraint/EnvironmentCollisionConstraint.h"
@@ -302,6 +305,17 @@ namespace ocs2::mobile_manipulator
                                                        "bodyTracking"));
         }
 
+        bool activateElbowDirection = false;
+        loadData::loadPtreeValue(pt, activateElbowDirection,
+                                 "elbowDirection.activate", false);
+        if (activateElbowDirection)
+        {
+            problem_.stateSoftConstraintPtr->add(
+                "elbowDirection", getElbowDirectionConstraint(
+                                      *pinocchioInterfacePtr_, taskFile,
+                                      "elbowDirection"));
+        }
+
         bool activateBodyWorkspace = false;
         loadData::loadPtreeValue(pt, activateBodyWorkspace, "bodyWorkspace.activate", false);
         if (activateBodyWorkspace)
@@ -409,6 +423,49 @@ namespace ocs2::mobile_manipulator
             throw std::runtime_error("Posture cost is not initialized");
         }
         quadraticInputCostPtr_->setNominalState(state);
+    }
+
+    void MobileManipulatorInterface::captureElbowDirectionReference(
+        const vector_t& state, scalar_t time)
+    {
+        if (!elbowDirectionReferencePtr_) return;
+
+        const auto& model = pinocchioInterfacePtr_->getModel();
+        auto data = pinocchioInterfacePtr_->getData();
+        MobileManipulatorPinocchioMapping mapping(manipulatorModelInfo_);
+        const vector_t q = mapping.getPinocchioJointPosition(state);
+        pinocchio::forwardKinematics(model, data, q);
+        pinocchio::updateFramePlacements(model, data);
+
+        ElbowDirectionParameters parameters;
+        parameters.axisEpsilon = elbowDirectionAxisEpsilon_;
+        parameters.directionEpsilon = elbowDirectionDirectionEpsilon_;
+        parameters.gateEpsilon = elbowDirectionGateEpsilon_;
+        const auto geometry = [&](size_t offset) {
+            return computeElbowDirectionGeometry(
+                data.oMf[model.getFrameId(elbowDirectionFrames_[offset])].translation(),
+                data.oMf[model.getFrameId(elbowDirectionFrames_[offset + 1])].translation(),
+                data.oMf[model.getFrameId(elbowDirectionFrames_[offset + 2])].translation(),
+                parameters);
+        };
+        const auto left = geometry(0);
+        const auto right = geometry(3);
+
+        const scalar_t yaw = state(2);
+        const scalar_t c = std::cos(yaw);
+        const scalar_t s = std::sin(yaw);
+        Eigen::Matrix3d worldToBase;
+        worldToBase << c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0;
+        const bool leftValid = left.gate > 0.5;
+        const bool rightValid = right.gate > 0.5;
+        elbowDirectionReferencePtr_->set(
+            time, worldToBase * left.direction, leftValid,
+            worldToBase * right.direction, rightValid);
+    }
+
+    void MobileManipulatorInterface::clearElbowDirectionReference()
+    {
+        if (elbowDirectionReferencePtr_) elbowDirectionReferencePtr_->clear();
     }
 
     void MobileManipulatorInterface::setWaistReference(const Eigen::Vector3d& q)
@@ -935,6 +992,97 @@ namespace ocs2::mobile_manipulator
                   << " upper=[" << upperBound.transpose() << "]"
                   << " mu=" << mu << " delta=" << delta
                   << " activationDistance=" << activationDistance << '\n';
+        return std::make_unique<StateSoftConstraint>(std::move(constraint),
+                                                     std::move(penalties));
+    }
+
+    std::unique_ptr<StateCost> MobileManipulatorInterface::getElbowDirectionConstraint(
+        const PinocchioInterface& pinocchioInterface,
+        const std::string& taskFile, const std::string& prefix)
+    {
+        boost::property_tree::ptree pt;
+        boost::property_tree::read_info(taskFile, pt);
+
+        std::string leftShoulderFrame = "left_link3";
+        std::string leftElbowFrame = "left_link4";
+        std::string leftWristFrame = "left_link6";
+        std::string rightShoulderFrame = "right_link3";
+        std::string rightElbowFrame = "right_link4";
+        std::string rightWristFrame = "right_link6";
+        scalar_t muLeft = 0.0005;
+        scalar_t muRight = 0.0005;
+        scalar_t downWeight = 1.0;
+        scalar_t outwardWeight = 0.30;
+        ElbowDirectionParameters parameters;
+
+        loadData::loadPtreeValue(pt, leftShoulderFrame,
+                                 prefix + ".leftShoulderFrame", false);
+        loadData::loadPtreeValue(pt, leftElbowFrame,
+                                 prefix + ".leftElbowFrame", false);
+        loadData::loadPtreeValue(pt, leftWristFrame,
+                                 prefix + ".leftWristFrame", false);
+        loadData::loadPtreeValue(pt, rightShoulderFrame,
+                                 prefix + ".rightShoulderFrame", false);
+        loadData::loadPtreeValue(pt, rightElbowFrame,
+                                 prefix + ".rightElbowFrame", false);
+        loadData::loadPtreeValue(pt, rightWristFrame,
+                                 prefix + ".rightWristFrame", false);
+        loadData::loadPtreeValue(pt, muLeft, prefix + ".muLeft", true);
+        loadData::loadPtreeValue(pt, muRight, prefix + ".muRight", true);
+        loadData::loadPtreeValue(pt, downWeight, prefix + ".downWeight", true);
+        loadData::loadPtreeValue(pt, outwardWeight, prefix + ".outwardWeight", true);
+        loadData::loadPtreeValue(pt, parameters.axisEpsilon,
+                                 prefix + ".axisEpsilon", true);
+        loadData::loadPtreeValue(pt, parameters.directionEpsilon,
+                                 prefix + ".directionEpsilon", true);
+        loadData::loadPtreeValue(pt, parameters.gateEpsilon,
+                                 prefix + ".gateEpsilon", true);
+        loadData::loadPtreeValue(pt, parameters.transitionDuration,
+                                 prefix + ".transitionDuration", true);
+        loadData::loadPtreeValue(pt, parameters.holdEntryReference,
+                                 prefix + ".holdEntryReference", false);
+
+        const auto& model = pinocchioInterface.getModel();
+        elbowDirectionFrames_ = {leftShoulderFrame, leftElbowFrame, leftWristFrame,
+                                 rightShoulderFrame, rightElbowFrame, rightWristFrame};
+        for (const auto& frame : elbowDirectionFrames_)
+        {
+            if (!model.existFrame(frame))
+                throw std::runtime_error("elbowDirection frame is missing: " + frame);
+        }
+        if (downWeight <= 0.0 || outwardWeight < 0.0 || muLeft < 0.0 || muRight < 0.0)
+            throw std::runtime_error("Invalid elbowDirection weight");
+
+        const Eigen::Vector3d leftReference(0.0, outwardWeight, -downWeight);
+        const Eigen::Vector3d rightReference(0.0, -outwardWeight, -downWeight);
+        elbowDirectionReferencePtr_ = std::make_shared<ElbowDirectionReference>();
+        elbowDirectionAxisEpsilon_ = parameters.axisEpsilon;
+        elbowDirectionDirectionEpsilon_ = parameters.directionEpsilon;
+        elbowDirectionGateEpsilon_ = parameters.gateEpsilon;
+
+        auto constraint = std::make_unique<ElbowDirectionConstraint>(
+            elbowDirectionFrames_, manipulatorModelInfo_, leftReference,
+            rightReference, parameters, elbowDirectionReferencePtr_, 2);
+
+        std::vector<std::unique_ptr<PenaltyBase>> penalties(6);
+        std::generate_n(penalties.begin(), 3,
+                        [&] { return std::make_unique<QuadraticPenalty>(muLeft); });
+        std::generate_n(penalties.begin() + 3, 3,
+                        [&] { return std::make_unique<QuadraticPenalty>(muRight); });
+
+        std::cerr << " #### Elbow direction: left=[" << leftShoulderFrame << ", "
+                  << leftElbowFrame << ", " << leftWristFrame << "] right=["
+                  << rightShoulderFrame << ", " << rightElbowFrame << ", "
+                  << rightWristFrame << "] naturalReferenceLeft=["
+                  << leftReference.transpose() << "] naturalReferenceRight=["
+                  << rightReference.transpose() << "] muLeft=" << muLeft
+                  << " muRight=" << muRight
+                  << " axisEpsilon=" << parameters.axisEpsilon
+                  << " directionEpsilon=" << parameters.directionEpsilon
+                  << " gateEpsilon=" << parameters.gateEpsilon
+                  << " holdEntryReference=" << std::boolalpha
+                  << parameters.holdEntryReference
+                  << " transitionDuration=" << parameters.transitionDuration << '\n';
         return std::make_unique<StateSoftConstraint>(std::move(constraint),
                                                      std::move(penalties));
     }

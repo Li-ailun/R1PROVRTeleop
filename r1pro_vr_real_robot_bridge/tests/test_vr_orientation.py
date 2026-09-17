@@ -18,7 +18,7 @@ class VrOrientationMappingTests(unittest.TestCase):
         half_cosine = math.cos(angle / 2.0)
         # The Quest controller longitudinal/twist axis is local Z. Empirical
         # robot convention keeps Z rotation positive, while local X/Y retain
-        # the inverse convention already validated for tilt and pitch.
+        # the inverse convention validated for tilt and pitch.
         cases = (
             ((half_sine, 0.0, 0.0, half_cosine), -1.0, "local X tilt"),
             ((0.0, half_sine, 0.0, half_cosine), -1.0, "local Y pitch"),

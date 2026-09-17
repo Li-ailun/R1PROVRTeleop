@@ -17,7 +17,7 @@ source ./scripts/source_env.sh
 ros2 topic echo /vr_pose
 
 
-
+打开odom：
 source /opt/ros/humble/setup.bash
 source /home/nvidia/galaxea/install/setup.bash
 source /home/nvidia/galaxea/sdk/setup.bash
@@ -83,6 +83,8 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 终端1：启动实机桥并开放运动
 cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 
+export R1PRO_RESET_MAX_SPEED_DEG_S=10.0
+export R1PRO_RESET_TIMEOUT_SEC=30.0
 export R1PRO_REAL_DRY_RUN=false
 export R1PRO_REAL_MOTION_ENABLED=true
 

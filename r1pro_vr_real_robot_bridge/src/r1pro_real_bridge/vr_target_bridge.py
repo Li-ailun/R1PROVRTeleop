@@ -21,10 +21,8 @@ spec = importlib.util.spec_from_file_location("validated_vr_math", REFERENCE)
 vr_math = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vr_math)
 READY_QOS = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-# In the Quest controller's anchor-local frame, X/Y tilt follow the inverse
-# convention validated by the original bridge while longitudinal Z twist uses
-# the opposite sign. Conjugating by this proper 180-degree basis rotation
-# applies exactly that (-X, -Y, +Z) axial-vector mapping without Euler angles.
+# Validated real-robot convention in the controller anchor-local frame:
+# invert X/Y tilt and pitch while keeping longitudinal Z wrist twist.
 CONTROLLER_ROTATION_SIGNS = [
     [-1.0, 0.0, 0.0],
     [0.0, -1.0, 0.0],

@@ -118,7 +118,7 @@ if [[ "$RECOMPILE" == true ]]; then
 else
   echo "[INFO] Reusing the independent 21D CppAD cache."
 fi
-echo "[INFO] The launcher will enter BODY_TRACKING and enable all three targets automatically."
+echo "[INFO] Isaac must finish its fixed reset first; this launcher runs HOLD -> BODY_TRACKING."
 
 TARGET_BRIDGE_PID=""
 if [[ "$DISABLE_TARGET_BRIDGE" == true ]]; then
@@ -213,7 +213,7 @@ if [[ "$CONTROLLER_ACTIVE" != true ]]; then
 fi
 echo "[PASS] ocs2_arm_controller is active; OCS2 launcher startup complete"
 
-echo "[INFO] Entering fsm_state=3 BODY_TRACKING; gate opens after left/right/body are ready"
+echo "[INFO] Capturing the current Isaac reset pose through HOLD before BODY_TRACKING"
 python3 "$ROOT/scripts/arm_ocs2_spheres.py" --direct
 echo "[PASS] BODY_TRACKING is active; drag LeftTarget, RightTarget, or BodyTarget now"
 

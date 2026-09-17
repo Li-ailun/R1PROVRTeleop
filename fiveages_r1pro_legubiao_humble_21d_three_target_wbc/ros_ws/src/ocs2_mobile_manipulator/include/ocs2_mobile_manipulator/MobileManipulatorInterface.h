@@ -47,6 +47,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 namespace ocs2::mobile_manipulator
 {
     class QuadraticInputCost;
+    class ElbowDirectionReference;
+    struct ElbowDirectionParameters;
     struct WaistReference;
 
     /**
@@ -86,6 +88,9 @@ namespace ocs2::mobile_manipulator
         const vector_t& getInitialState() { return initialState_; }
         /** Update the upper-body posture reference before starting a new MPC session. */
         void setPostureNominalState(const vector_t& state);
+        /** Capture measured elbow branches before a new FSM=3/MPC session starts. */
+        void captureElbowDirectionReference(const vector_t& state, scalar_t time);
+        void clearElbowDirectionReference();
         void setWaistReference(const Eigen::Vector3d& q);
         void clearWaistReference();
 
@@ -188,6 +193,10 @@ namespace ocs2::mobile_manipulator
         std::unique_ptr<StateCost> getBodyPoseConstraint(const PinocchioInterface& pinocchioInterface,
                                                          const std::string& taskFile,
                                                          const std::string& prefix);
+        std::unique_ptr<StateCost> getElbowDirectionConstraint(
+            const PinocchioInterface& pinocchioInterface,
+            const std::string& taskFile,
+            const std::string& prefix);
         std::unique_ptr<StateCost> getBodyWorkspaceConstraint(const PinocchioInterface& pinocchioInterface,
                                                               const std::string& taskFile,
                                                               const std::string& prefix);
@@ -249,5 +258,10 @@ namespace ocs2::mobile_manipulator
         vector_t initialState_;
         QuadraticInputCost* quadraticInputCostPtr_ = nullptr;
         std::shared_ptr<WaistReference> waistReferencePtr_;
+        std::shared_ptr<ElbowDirectionReference> elbowDirectionReferencePtr_;
+        std::array<std::string, 6> elbowDirectionFrames_{};
+        scalar_t elbowDirectionAxisEpsilon_ = 1e-4;
+        scalar_t elbowDirectionDirectionEpsilon_ = 1e-3;
+        scalar_t elbowDirectionGateEpsilon_ = 0.03;
     };
 }

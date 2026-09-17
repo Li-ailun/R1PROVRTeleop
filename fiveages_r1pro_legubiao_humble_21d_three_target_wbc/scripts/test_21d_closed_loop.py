@@ -22,6 +22,11 @@ RIGHT = [f"right_joint{i}" for i in range(1, 8)]
 ALL_JOINTS = TORSO + LEFT + RIGHT
 FSM_QOS = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 ROS_UDP_PORT = int(os.environ.get("R1PRO_TARGET_ROS_UDP_PORT", "49353"))
+RESET = [
+    0.47, -1.12, -1.24, 0.0,
+    0.25, 0.0, 0.0, -2.018, 0.0, 0.0, 0.0,
+    0.25, 0.0, 0.0, -2.018, 0.0, 0.0, 0.0,
+]
 
 
 def yaw_from_quaternion(qx, qy, qz, qw):
@@ -225,6 +230,23 @@ def main():
                     missing.append(f"{side} current pose")
             raise TimeoutError("missing startup feedback: " + ", ".join(missing))
         node.publish_enable(False)
+
+        # Put mock hardware through the same reset posture used on the real
+        # robot before measuring OCS2 takeover.  This makes the test exercise
+        # the configured elbow reference rather than the xacro's legacy mock
+        # hardware startup values.
+        node.publish_fsm(1)
+        node.spin_until(lambda: node.fsm == 1, 5.0, "HOME transition timeout")
+        node.spin_until(
+            lambda: max(
+                abs(node.joints[name] - target)
+                for name, target in zip(ALL_JOINTS, RESET)
+            ) < 0.015,
+            8.0,
+            "mock hardware did not reach real-robot reset posture",
+        )
+        node.publish_fsm(2)
+        node.spin_until(lambda: node.fsm == 2, 5.0, "HOLD transition timeout")
         print(
             "[START] base="
             f"({node.base[0]:+.4f},{node.base[1]:+.4f},{node.base[2]:+.4f}) joints="

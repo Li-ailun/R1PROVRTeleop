@@ -112,21 +112,21 @@ initialState
   ; initial state for the arm DOFs
   arm
   {
-    (0,0)   0.0      ; torso_joint1
-    (1,0)   0.0      ; torso_joint2
-    (2,0)   0.0      ; torso_joint3
+    (0,0)   0.47     ; torso_joint1 - real robot reset posture
+    (1,0)  -1.12     ; torso_joint2
+    (2,0)  -1.24     ; torso_joint3
     (3,0)   0.0      ; torso_joint4
-    (4,0)   0.0      ; left_arm_joint1
+    (4,0)   0.25     ; left_arm_joint1
     (5,0)   0.0      ; left_arm_joint2
     (6,0)   0.0      ; left_arm_joint3
-    (7,0)   0.0      ; left_arm_joint4
+    (7,0)  -2.018    ; left_arm_joint4
     (8,0)   0.0      ; left_arm_joint5
     (9,0)   0.0      ; left_arm_joint6
     (10,0)  0.0      ; left_arm_joint7
-    (11,0)  0.0      ; right_arm_joint1
+    (11,0)  0.25     ; right_arm_joint1
     (12,0)  0.0      ; right_arm_joint2
     (13,0)  0.0      ; right_arm_joint3
-    (14,0)  0.0      ; right_arm_joint4
+    (14,0) -2.018    ; right_arm_joint4
     (15,0)  0.0      ; right_arm_joint5
     (16,0)  0.0      ; right_arm_joint6
     (17,0)  0.0      ; right_arm_joint7
@@ -310,6 +310,32 @@ bodyTracking
   bodyLinkName   "torso_link4"
   muPosition     10.0
   muOrientation  5.0
+}
+
+; Human-like redundancy selection for both 7-DoF arms. The shoulder-elbow-
+; wrist geometry follows Wuji arm-angle control, while the residual remains
+; inside this same 21D OCS2 problem.
+elbowDirection
+{
+  activate           true
+
+  leftShoulderFrame  "left_link3"
+  leftElbowFrame     "left_link4"
+  leftWristFrame     "left_link6"
+
+  rightShoulderFrame "right_link3"
+  rightElbowFrame    "right_link4"
+  rightWristFrame    "right_link6"
+
+  muLeft             0.2
+  muRight            0.2
+  downWeight         1.0
+  outwardWeight      0.30
+  axisEpsilon        1e-4
+  directionEpsilon   1e-3
+  gateEpsilon        0.03
+  transitionDuration 2.0
+  holdEntryReference true
 }
 
 ; Whole-body safety envelope. BodyTarget remains in the global odom-aligned

@@ -76,10 +76,12 @@ During reset, OCS2 commands remain blocked and chassis velocity is zero. A
 high level held over several VR frames does not retrigger. After completion or
 timeout, commands remain blocked until the VR mode leaves 0 and then re-enters
 mode 0. After the three targets settle, the adapter commands a new FSM=3 OCS2
-session and waits another 0.5 seconds before initializing the 8-degree
-reference from the latest measured joint state and opening the robot command
-gate. This prevents a pre-reset policy from being replayed after reset. In
-dry-run, reset state and logs operate but official motion messages are not
+session and waits for its first fresh command frame. The gate opens immediately
+only when all 18 joints in that frame are within the configured 8-degree limit
+of the latest measured state. Unsafe startup frames remain blocked without
+consuming the permanent runtime latch. This prevents both replaying a pre-reset
+policy and accumulating a large predicted step behind a fixed settling delay.
+In dry-run, reset state and logs operate but official motion messages are not
 published.
 
 Edit environment overrides before starting, for example:
@@ -94,7 +96,7 @@ export R1PRO_RESET_STABLE_DURATION_SEC=0.5
 export R1PRO_RESET_TIMEOUT_SEC=15.0
 export R1PRO_RESET_MAX_SPEED_DEG_S=20.0
 export R1PRO_VR_TARGET_READY_DELAY_SEC=0.5
-export R1PRO_OCS_REARM_SETTLE_SEC=0.5
+export R1PRO_OCS_REARM_SETTLE_SEC=0.0
 ```
 
 The real OCS2 launcher isolates its local model description on

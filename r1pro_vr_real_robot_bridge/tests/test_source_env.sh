@@ -12,7 +12,7 @@ test "${R1PRO_RESET_STABLE_DURATION_SEC:-}" = "0.5"
 test "${R1PRO_RESET_TIMEOUT_SEC:-}" = "15.0"
 test "${R1PRO_RESET_MAX_SPEED_DEG_S:-}" = "20.0"
 test "${R1PRO_VR_TARGET_READY_DELAY_SEC:-}" = "0.5"
-test "${R1PRO_OCS_REARM_SETTLE_SEC:-}" = "0.5"
+test "${R1PRO_OCS_REARM_SETTLE_SEC:-}" = "0.0"
 test "${R1PRO_OCS2_SETTLE_SECONDS:-}" = "2.0"
 test "${R1PRO_VR_ROS_OVERLAY:-}" = \
   "/home/lixiang/PROJECT/R1PROVRTeleop/r1pro_ros_ws/install/setup.bash"

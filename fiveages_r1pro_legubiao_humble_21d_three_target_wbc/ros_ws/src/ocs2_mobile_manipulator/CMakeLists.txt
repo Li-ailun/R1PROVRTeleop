@@ -29,6 +29,7 @@ add_library(${PROJECT_NAME}
         src/constraint/BodyPoseConstraint.cpp
         src/constraint/BodyRelativeConstraint.cpp
         src/constraint/BodyWorkspaceConstraint.cpp
+        src/constraint/ElbowDirectionConstraint.cpp
         src/constraint/EnvironmentCollisionConstraint.cpp
         src/collision/EnvironmentGeometryInterface.cpp
         src/dynamics/WheelBasedMobileManipulatorDynamics.cpp
@@ -88,15 +89,24 @@ if(BUILD_TESTING)
     find_package(ament_lint_auto REQUIRED)
     ament_lint_auto_find_test_dependencies()
     find_package(ament_cmake_gtest)
-    find_package(ocs2_robotic_assets REQUIRED)
+    find_package(ocs2_robotic_assets QUIET)
 
-    ament_add_gtest(${PROJECT_NAME}_test
+    ament_add_gtest(${PROJECT_NAME}_elbow_direction_test
+            test/testElbowDirectionConstraint.cpp
+    )
+    target_link_libraries(${PROJECT_NAME}_elbow_direction_test ${PROJECT_NAME})
+
+    if(ocs2_robotic_assets_FOUND)
+        ament_add_gtest(${PROJECT_NAME}_test
             test/testSelfCollision.cpp
             test/testEndEffectorConstraint.cpp
             test/testDummyMobileManipulator.cpp
-    )
-    target_include_directories(${PROJECT_NAME}_test PRIVATE test/include)
-    target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME} ${ocs2_robotic_assets_TARGETS})
+        )
+        target_include_directories(${PROJECT_NAME}_test PRIVATE test/include)
+        target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME} ${ocs2_robotic_assets_TARGETS})
+    else()
+        message(WARNING "ocs2_robotic_assets not found: skipping legacy model-asset tests")
+    endif()
 endif()
 
 ament_package()

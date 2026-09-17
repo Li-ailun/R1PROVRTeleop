@@ -11,6 +11,7 @@ from std_msgs.msg import Int32
 
 
 FSM_QOS = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+ENTRY_FSM_SEQUENCE = (2, 3)
 
 
 class DirectOcs2Entry(Node):
@@ -32,14 +33,18 @@ class DirectOcs2Entry(Node):
     def publish_fsm(self, value):
         message = Int32()
         message.data = value
-        for _ in range(10):
+        deadline = time.monotonic() + 5.0
+        while self.fsm != value:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"controller did not enter fsm_state={value}")
             self.fsm_pub.publish(message)
-            rclpy.spin_once(self, timeout_sec=0.02)
+            rclpy.spin_once(self, timeout_sec=0.10)
 
 
 def main():
-    # Retain --direct for compatibility with existing launch commands.  Direct
-    # mode is now the only behavior.
+    # Retain --direct for compatibility with existing launch commands.  The
+    # Isaac has already applied the fixed 18-joint reset pose. OCS2 only
+    # captures that measured pose through HOLD and then starts tracking.
     parser = argparse.ArgumentParser()
     parser.add_argument("--direct", action="store_true")
     parser.parse_args()
@@ -47,12 +52,15 @@ def main():
     rclpy.init()
     node = DirectOcs2Entry()
     try:
-        deadline = time.monotonic() + 30.0
-        while node.fsm != 3:
-            if time.monotonic() >= deadline:
-                raise TimeoutError("controller did not confirm fsm_state=3")
-            node.publish_fsm(3)
-            rclpy.spin_once(node, timeout_sec=0.15)
+        node.wait_for(lambda: node.fsm is not None, 15.0, "missing FSM feedback")
+        for state in ENTRY_FSM_SEQUENCE:
+            node.publish_fsm(state)
+            node.wait_for(lambda state=state: node.fsm == state, 5.0,
+                          f"controller did not enter fsm_state={state}")
+            if state == 2:
+                print("[PASS] fsm_state=2 HOLD captured Isaac reset pose", flush=True)
+        node.wait_for(lambda: node.fsm == 3, 10.0,
+                      "controller did not confirm fsm_state=3 after HOLD")
         print("[PASS] fsm_state=3; BODY_TRACKING three-target OCS2 control is active", flush=True)
     except Exception as error:
         print(f"[FAIL] {error}", flush=True)

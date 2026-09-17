@@ -13,15 +13,27 @@ import math
 import os
 from pathlib import Path
 import socket
+import sys
 import time
 
 import carb
 import numpy as np
 import omni.timeline
 import omni.usd
-from pxr import Usd, UsdGeom
+from pxr import Usd, UsdGeom, UsdPhysics
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import JointState
 
 from isaac_ee_target_gizmos import EndEffectorTargetGizmos
+
+# This runtime is also executed through runpy by r1pro_vr_isaac_target_bridge.
+# In that case sys.path points at the bridge's scripts directory rather than
+# this file's directory, so make sibling runtime modules resolvable explicitly.
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from isaac_home_pose import HOME_BY_JOINT
 
 
 STAGE = Path(os.environ.get("R1PRO_SHARED_USD", ""))
@@ -63,6 +75,36 @@ required_graph = stage.GetPrimAtPath(
 if not required_graph.IsValid():
     raise RuntimeError("Shared USD does not contain the FiveAges steering controller")
 
+# The planning URDF permits arm joint4 down to -119 degrees so the standard
+# real-robot reset pose (-2.018 rad / -115.62 degrees) is reachable.  Keep the
+# independently authored FiveAges USD asset immutable and synchronize its
+# running-session limit exactly with the planning model.
+original_edit_target = stage.GetEditTarget()
+stage.SetEditTarget(stage.GetSessionLayer())
+joint4_overrides = []
+for prim in stage.Traverse():
+    if prim.GetName() not in ("left_joint4", "right_joint4"):
+        continue
+    joint = UsdPhysics.RevoluteJoint(prim)
+    lower_limit = joint.GetLowerLimitAttr()
+    if not lower_limit or not lower_limit.IsValid():
+        raise RuntimeError(f"Missing physics:lowerLimit on {prim.GetPath()}")
+    previous = lower_limit.Get()
+    if not lower_limit.Set(-119.0):
+        raise RuntimeError(f"Failed to override joint4 lower limit on {prim.GetPath()}")
+    joint4_overrides.append((str(prim.GetPath()), previous, lower_limit.Get()))
+stage.SetEditTarget(original_edit_target)
+if len(joint4_overrides) != 2:
+    raise RuntimeError(
+        "Expected exactly two arm joint4 prims in shared USD, found "
+        f"{len(joint4_overrides)}"
+    )
+for path, previous, current in joint4_overrides:
+    carb.log_warn(
+        f"[R1PRO JOINT LIMIT] {path}: lowerLimit {previous} -> {current} deg "
+        "(session-only; reset target=-2.018 rad)"
+    )
+
 # Override the embedded 0.1 command deadzone in the anonymous session layer.
 # This changes only the running stage; the shared USD on disk remains untouched.
 script_prim = None
@@ -80,7 +122,6 @@ if not script_attribute or not script_attribute.IsValid():
     raise RuntimeError("Could not locate steering controller inputs:script attribute")
 if not STEERING_SCRIPT.is_file():
     raise RuntimeError(f"Missing runtime steering script: {STEERING_SCRIPT}")
-original_edit_target = stage.GetEditTarget()
 stage.SetEditTarget(stage.GetSessionLayer())
 script_attribute.Set(STEERING_SCRIPT.read_text(encoding="utf-8"))
 stage.SetEditTarget(original_edit_target)
@@ -163,6 +204,66 @@ class BasePoseUdpPublisher:
         self.socket.close()
 
 
+class IsaacFixedHomeReset(Node):
+    """Apply the fixed real-robot reset pose without involving OCS2."""
+
+    TOLERANCE_RAD = 0.015
+    PUBLISH_PERIOD_S = 1.0 / 30.0
+
+    def __init__(self):
+        super().__init__("r1pro_isaac_fixed_home_reset")
+        self.names = tuple(HOME_BY_JOINT)
+        self.positions = tuple(HOME_BY_JOINT.values())
+        self.feedback = None
+        self.last_publish = 0.0
+        self.complete = False
+        self._command_publisher = self.create_publisher(
+            JointState, "/isaac/joint_command", 10
+        )
+        self._feedback_subscription = self.create_subscription(
+            JointState, "/isaac/joint_states", self._feedback_callback, 20
+        )
+        carb.log_warn(
+            "[R1PRO ISAAC RESET] Applying fixed 18-joint real-robot pose; "
+            "OCS2 is not involved"
+        )
+
+    def _feedback_callback(self, message):
+        values = dict(zip(message.name, message.position))
+        if all(name in values and math.isfinite(values[name]) for name in self.names):
+            self.feedback = values
+
+    def update(self):
+        rclpy.spin_once(self, timeout_sec=0.0)
+        if self.complete:
+            return
+        now = time.monotonic()
+        if now - self.last_publish >= self.PUBLISH_PERIOD_S:
+            message = JointState()
+            message.header.stamp = self.get_clock().now().to_msg()
+            message.name = list(self.names)
+            message.position = list(self.positions)
+            self._command_publisher.publish(message)
+            self.last_publish = now
+        if self.feedback is None:
+            return
+        errors = {
+            name: abs(self.feedback[name] - target)
+            for name, target in HOME_BY_JOINT.items()
+        }
+        worst_name = max(errors, key=errors.get)
+        if errors[worst_name] <= self.TOLERANCE_RAD:
+            self.complete = True
+            carb.log_warn(
+                "[R1PRO ISAAC RESET] PASS: fixed reset pose reached; "
+                f"max_error={errors[worst_name]:.6f} rad joint={worst_name}; "
+                "start OCS2 now"
+            )
+
+    def close(self):
+        self.destroy_node()
+
+
 # The ArticulationRootAPI lives on the top-level container, but PhysX writes
 # motion to the root rigid body below it. Reading the container makes odometry
 # stay at zero while the chassis moves and breaks the OCS2 feedback loop.
@@ -170,6 +271,8 @@ pose_publisher = BasePoseUdpPublisher(stage, BASE_POSE_PRIM_PATH)
 target_gizmos = EndEffectorTargetGizmos(stage)
 timeline = omni.timeline.get_timeline_interface()
 timeline.play()
+rclpy.init()
+home_reset = IsaacFixedHomeReset()
 carb.log_info(
     f"[R1PRO MOBILE] ready; pose source={BASE_POSE_PRIM_PATH}, "
     f"pose UDP=127.0.0.1:{POSE_UDP_PORT}, "
@@ -178,11 +281,15 @@ carb.log_info(
 
 try:
     while simulation_app.is_running():
+        home_reset.update()
         target_gizmos.update()
         simulation_app.update()
         pose_publisher.update(timeline.get_current_time())
 finally:
     timeline.stop()
+    home_reset.close()
+    if rclpy.ok():
+        rclpy.shutdown()
     target_gizmos.close()
     pose_publisher.close()
     simulation_app.close()

@@ -538,8 +538,9 @@ namespace ocs2::mobile_manipulator
         // session. The MPC worker is stopped here, so all shared cost clones
         // observe the new snapshot before the first solve starts.
         interface_->setPostureNominalState(observation_.state);
+        interface_->captureElbowDirectionReference(observation_.state, observation_.time);
         RCLCPP_INFO(node_->get_logger(),
-                    "Captured current 21D state as this OCS2 session's posture nominal");
+                    "Captured current 21D state as this OCS2 session's posture nominal and elbow entry reference");
 
         TargetTrajectories target_trajectories;
 
