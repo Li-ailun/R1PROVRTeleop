@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+
+import argparse
+import csv
+import importlib.util
+import math
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import rclpy
+from rclpy.node import Node
+from teleoperation_msg_ros2.msg import VrPose
+
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REFERENCE = SCRIPT_DIR / "vr_pose_to_isaac_targets.py"
+
+spec = importlib.util.spec_from_file_location("validated_vr_math", REFERENCE)
+vr_math = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vr_math)
+
+
+# ============================================================
+# 测试顺序
+#
+# prepare_sec:
+#   每个动作开始前给人的准备时间，不写入正式动作数据。
+#
+# duration_sec:
+#   正式动作记录时间。
+#
+# 注意：
+# - 不测试斜向。
+# - forward/backward、left/right成对出现，方便回到初始区域。
+# - stationary重复出现，用来统计实际HMD静止噪声。
+# ============================================================
+
+ACTION_SEQUENCE = [
+    ("stationary", "保持静止", 3.0),
+
+    ("forward", "向前移动", 2.5),
+    ("backward", "向后移动", 2.5),
+
+    ("stationary", "保持静止", 2.0),
+
+    ("left", "向左移动", 2.5),
+    ("right", "向右移动", 2.5),
+
+    ("stationary", "保持静止", 2.0),
+]
+
+
+def mapped_delta(p, p0):
+    """Use the exact existing validated VR position mapping."""
+    raw_delta = tuple(float(p[i]) - float(p0[i]) for i in range(3))
+    return tuple(float(v) for v in vr_math.map_vector(raw_delta))
+
+
+def safe_ratio(a, b, eps=1.0e-9):
+    return abs(a) / max(abs(b), eps)
+
+
+class BodyHorizontalRecorder(Node):
+    def __init__(self, rate_hz):
+        super().__init__("body_horizontal_motion_recorder")
+
+        self.rate_hz = float(rate_hz)
+
+        self.latest_head = None
+        self.latest_mode = None
+        self.latest_msg_time = None
+
+        self.session_anchor = None
+        self.phase_anchor = None
+        self.prev_sample_head = None
+        self.prev_sample_monotonic = None
+
+        self.phase_label = "idle"
+        self.phase_trial = 0
+        self.phase_index = -1
+        self.record_enabled = False
+
+        self.rows = []
+        self.phase_rows = []
+
+        self.create_subscription(
+            VrPose,
+            "/vr_pose",
+            self.vr_cb,
+            10,
+        )
+
+    def vr_cb(self, msg):
+        self.latest_head = tuple(float(v) for v in msg.head_position)
+        self.latest_mode = int(msg.control_mode)
+        self.latest_msg_time = time.monotonic()
+
+    def wait_for_vr(self):
+        print()
+        print("============================================================")
+        print("等待 /vr_pose ...")
+        print("============================================================")
+
+        while rclpy.ok() and self.latest_head is None:
+            rclpy.spin_once(self, timeout_sec=0.1)
+
+        if self.latest_head is None:
+            raise RuntimeError("没有收到 /vr_pose")
+
+        self.session_anchor = tuple(self.latest_head)
+        self.prev_sample_head = tuple(self.latest_head)
+        self.prev_sample_monotonic = time.monotonic()
+
+        print("[PASS] 已收到 /vr_pose")
+        print(f"[INFO] control_mode = {self.latest_mode}")
+        print(
+            "[INFO] initial head_position = "
+            f"({self.latest_head[0]:+.4f}, "
+            f"{self.latest_head[1]:+.4f}, "
+            f"{self.latest_head[2]:+.4f})"
+        )
+        print()
+
+    def reset_phase(self, label, trial, phase_index):
+        self.phase_label = label
+        self.phase_trial = trial
+        self.phase_index = phase_index
+        self.phase_anchor = (
+            tuple(self.latest_head)
+            if self.latest_head is not None
+            else None
+        )
+        self.phase_rows = []
+
+    def sample_once(self):
+        if self.latest_head is None:
+            return
+
+        now = time.monotonic()
+        head = tuple(self.latest_head)
+
+        if self.prev_sample_head is None:
+            self.prev_sample_head = head
+            self.prev_sample_monotonic = now
+            return
+
+        dt = now - self.prev_sample_monotonic
+        if dt <= 0.0:
+            return
+
+        # --------------------------------------------------------
+        # 每帧增量：
+        # 这是以后真正做增量门控最重要的数据。
+        # --------------------------------------------------------
+        dx, dy, dz = mapped_delta(head, self.prev_sample_head)
+
+        # 从整个采集session开始的累计mapped位移
+        sx, sy, sz = mapped_delta(head, self.session_anchor)
+
+        # 当前动作阶段相对其起点的mapped位移
+        if self.phase_anchor is not None:
+            px, py, pz = mapped_delta(head, self.phase_anchor)
+        else:
+            px = py = pz = 0.0
+
+        abs_dx = abs(dx)
+        abs_dy = abs(dy)
+
+        row = {
+            "wall_time": datetime.now().isoformat(timespec="milliseconds"),
+            "monotonic_sec": now,
+            "trial": self.phase_trial,
+            "phase_index": self.phase_index,
+            "label": self.phase_label,
+            "control_mode": self.latest_mode,
+
+            "head_x": head[0],
+            "head_y": head[1],
+            "head_z": head[2],
+
+            "session_x": sx,
+            "session_y": sy,
+            "session_z": sz,
+
+            "phase_x": px,
+            "phase_y": py,
+            "phase_z": pz,
+
+            "dx": dx,
+            "dy": dy,
+            "dz": dz,
+            "dt": dt,
+
+            "vx": dx / dt,
+            "vy": dy / dt,
+            "vz": dz / dt,
+
+            "abs_dx": abs_dx,
+            "abs_dy": abs_dy,
+
+            "x_over_y": safe_ratio(dx, dy),
+            "y_over_x": safe_ratio(dy, dx),
+        }
+
+        if self.record_enabled:
+            self.rows.append(row)
+            self.phase_rows.append(row)
+
+        self.prev_sample_head = head
+        self.prev_sample_monotonic = now
+
+    def run_for(self, duration_sec, record):
+        self.record_enabled = bool(record)
+
+        period = 1.0 / self.rate_hz
+        end_time = time.monotonic() + duration_sec
+        next_sample = time.monotonic()
+
+        while rclpy.ok() and time.monotonic() < end_time:
+            rclpy.spin_once(self, timeout_sec=0.001)
+
+            now = time.monotonic()
+            if now >= next_sample:
+                self.sample_once()
+                next_sample += period
+
+                # 如果机器偶发卡顿，避免无限追赶旧tick
+                if now - next_sample > 2.0 * period:
+                    next_sample = now + period
+
+        self.record_enabled = False
+
+    def phase_summary(self):
+        rows = self.phase_rows
+        if not rows:
+            return {
+                "samples": 0,
+                "net_x": 0.0,
+                "net_y": 0.0,
+                "path_x": 0.0,
+                "path_y": 0.0,
+                "ratio": 0.0,
+            }
+
+        net_x = rows[-1]["phase_x"]
+        net_y = rows[-1]["phase_y"]
+
+        path_x = sum(abs(r["dx"]) for r in rows)
+        path_y = sum(abs(r["dy"]) for r in rows)
+
+        major = max(abs(net_x), abs(net_y))
+        minor = min(abs(net_x), abs(net_y))
+
+        ratio = major / max(minor, 1.0e-9)
+
+        return {
+            "samples": len(rows),
+            "net_x": net_x,
+            "net_y": net_y,
+            "path_x": path_x,
+            "path_y": path_y,
+            "ratio": ratio,
+        }
+
+
+def countdown(node, seconds, next_text):
+    print()
+    print(f"下一动作：{next_text}")
+
+    for value in range(int(math.ceil(seconds)), 0, -1):
+        print(f"  {value} ...", flush=True)
+
+        start = time.monotonic()
+        while rclpy.ok() and time.monotonic() - start < 1.0:
+            rclpy.spin_once(node, timeout_sec=0.05)
+
+    print("\a>>> 开始 <<<", flush=True)
+
+
+def save_csv(rows, output_file):
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+
+    fieldnames = [
+        "wall_time",
+        "monotonic_sec",
+        "trial",
+        "phase_index",
+        "label",
+        "control_mode",
+
+        "head_x",
+        "head_y",
+        "head_z",
+
+        "session_x",
+        "session_y",
+        "session_z",
+
+        "phase_x",
+        "phase_y",
+        "phase_z",
+
+        "dx",
+        "dy",
+        "dz",
+        "dt",
+
+        "vx",
+        "vy",
+        "vz",
+
+        "abs_dx",
+        "abs_dy",
+        "x_over_y",
+        "y_over_x",
+    ]
+
+    with output_file.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Automatically record real HMD horizontal motion data."
+    )
+
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        default=5,
+        help="完整动作序列重复次数，默认5",
+    )
+
+    parser.add_argument(
+        "--rate",
+        type=float,
+        default=20.0,
+        help="采样频率Hz，默认20，与当前VR target bridge一致",
+    )
+
+    parser.add_argument(
+        "--prepare-sec",
+        type=float,
+        default=3.0,
+        help="每个动作开始前倒计时秒数，默认3",
+    )
+
+    parser.add_argument(
+        "--output-dir",
+        default=str(
+            SCRIPT_DIR.parent / "logs" / "body_horizontal_motion"
+        ),
+    )
+
+    args = parser.parse_args()
+
+    if args.repeats <= 0:
+        raise ValueError("--repeats 必须 > 0")
+
+    if args.rate <= 0:
+        raise ValueError("--rate 必须 > 0")
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    output_dir = Path(args.output_dir)
+    output_file = output_dir / f"hmd_horizontal_motion_{stamp}.csv"
+
+    rclpy.init()
+    node = BodyHorizontalRecorder(args.rate)
+
+    try:
+        node.wait_for_vr()
+
+        print("============================================================")
+        print("真实 HMD 水平增量自动采集")
+        print("============================================================")
+        print(f"采样率      : {args.rate:.1f} Hz")
+        print(f"完整重复次数: {args.repeats}")
+        print(f"输出文件    : {output_file}")
+        print()
+        print("本脚本只订阅 /vr_pose，不发布任何控制命令。")
+        print()
+        print("动作要求：")
+        print("  stationary : 自然保持不动")
+        print("  forward    : 明确向前")
+        print("  backward   : 明确向后")
+        print("  left       : 明确向左")
+        print("  right      : 明确向右")
+        print()
+        print("不要刻意修正头部自然的小幅横向耦合。")
+        print("我们就是要把这些真实耦合记录下来。")
+        print("============================================================")
+        print()
+
+        input("准备好后按 Enter，之后脚本会自动完成全部动作序列：")
+
+        phase_index = 0
+
+        for trial in range(1, args.repeats + 1):
+            print()
+            print("############################################################")
+            print(f"ROUND {trial}/{args.repeats}")
+            print("############################################################")
+
+            for label, chinese, duration in ACTION_SEQUENCE:
+                countdown(node, args.prepare_sec, chinese)
+
+                node.reset_phase(label, trial, phase_index)
+
+                print(
+                    f"[RECORD] trial={trial} "
+                    f"label={label} "
+                    f"duration={duration:.1f}s"
+                )
+
+                node.run_for(duration, record=True)
+
+                stats = node.phase_summary()
+
+                print(
+                    "[DONE] "
+                    f"N={stats['samples']}  "
+                    f"netX={stats['net_x'] * 1000:+.1f} mm  "
+                    f"netY={stats['net_y'] * 1000:+.1f} mm  "
+                    f"|pathX|={stats['path_x'] * 1000:.1f} mm  "
+                    f"|pathY|={stats['path_y'] * 1000:.1f} mm  "
+                    f"major/minor={stats['ratio']:.2f}"
+                )
+
+                phase_index += 1
+
+        save_csv(node.rows, output_file)
+
+        print()
+        print("============================================================")
+        print("[PASS] 数据采集完成")
+        print("============================================================")
+        print(f"CSV: {output_file}")
+        print(f"总样本数: {len(node.rows)}")
+        print()
+        print("把这个 CSV 发给 ChatGPT/Codex 即可进行门控参数分析。")
+        print("当前脚本没有对 BodyTarget 或任何机器人控制逻辑做修改。")
+
+    except KeyboardInterrupt:
+        print()
+        print("[WARN] 用户中断，正在保存已经采集的数据...")
+
+        if node.rows:
+            save_csv(node.rows, output_file)
+            print(f"[PASS] 已保存部分数据: {output_file}")
+        else:
+            print("[INFO] 尚无正式记录数据")
+
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

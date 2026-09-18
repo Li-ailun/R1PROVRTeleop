@@ -40,6 +40,44 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_isaac_target_bridge
 
 默认采用 `VrPose` 四元数顺序 `x,y,z,w`。平移映射已按本次实测修正为 `robot=[vr_z,-vr_x,vr_y]`；姿态使用 Galaxea 相对旋转的逆增量，再变换到 Isaac 坐标系。比例可在 `config/bridge.env` 中修改。
 
+HMD 水平位移会经过严格单轴门控。最新实时数据
+`logs/body_horizontal_gate/gate_test_20260918_121226.csv` 已确认当前
+`map_vector()` 输出轴与操作者动作一致，因此不再应用固定朝向旋转：
+
+```text
+forward = mapped_x
+left    = mapped_y
+```
+
+这里刻意不写死某次 VR 启动得到的 45.5° 补偿，因为 VR 世界坐标方向会
+随重启/重新定位变化；固定补偿已被实测证明会把本来正确的轴重新旋歪。
+
+门控使用 150 ms 净位移窗口，只允许 `FORWARD_BACK` 或 `LEFT_RIGHT`
+其中一个方向的当前帧增量进入 `BodyTarget`；不满足比例的水平增量立即
+丢弃，不累计、不延迟补发。HMD 高度、HMD 姿态和左右手映射不经过此
+门控。进入 mode 0 时会清空窗口和累计位移，mode 2 期间的运动不会带入。
+参数集中在 `config/bridge.env`：
+
+```text
+R1PRO_BODY_GATE_WINDOW_SEC=0.15
+R1PRO_BODY_GATE_ACTIVATION_M=0.008
+R1PRO_BODY_GATE_ENTER_RATIO=1.5
+R1PRO_BODY_GATE_HOLD_RATIO=1.2
+R1PRO_BODY_GATE_RELEASE_M=0.003
+```
+
+不启动 Isaac、OCS2 或机器人命令，仅用实时 `/vr_pose` 验证门控准确度：
+
+```bash
+cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_isaac_target_bridge
+./scripts/test_body_horizontal_gate_live.sh
+```
+
+脚本依次提示静止、前进、后退、左移、右移并重复五轮，实时打印识别率、
+错误轴比例、符号正确率和激活延迟。逐帧数据写入
+`logs/body_horizontal_gate/gate_test_*.csv`。该工具直接复用正式门控类和
+相同参数，不发布任何 ROS topic。
+
 目标球在 Isaac 中持续跟随 VR；三目标默认以 20 Hz 发送给控制器的即时 `Pose` 入口。该入口不会为每一帧重新建立 2 秒 MoveL，因此适用于 mode 0 连续遥操作。频率可通过 `R1PRO_VR_OCS2_TARGET_RATE_HZ` 调整。
 
 VR 启动流程会设置 `R1PRO_DISABLE_TARGET_BRIDGE=true`，因此封档基线的

@@ -5,6 +5,8 @@ import json
 import math
 import os
 import socket
+import time
+from collections import deque
 
 import rclpy
 from geometry_msgs.msg import PoseStamped
@@ -62,6 +64,111 @@ def map_vector(v):
     return (v[2], -v[0], v[1])
 
 
+# The current live run confirms that map_vector() already produces aligned
+# horizontal axes: +X forward and +Y left.  Keep the gate projection explicit
+# so a future mode-0 yaw calibration can replace it without changing the gate.
+BODY_FORWARD_BASIS = (1.0, 0.0)
+BODY_LEFT_BASIS = (0.0, 1.0)
+
+
+class BodyHorizontalGate:
+    """Project HMD motion into operator axes and emit one axis at a time."""
+
+    NONE = "NONE"
+    FORWARD_BACK = "FORWARD_BACK"
+    LEFT_RIGHT = "LEFT_RIGHT"
+
+    def __init__(
+        self,
+        window_sec,
+        activation_threshold_m,
+        enter_ratio,
+        hold_ratio,
+        release_threshold_m,
+    ):
+        self.window_sec = float(window_sec)
+        self.activation_threshold_m = float(activation_threshold_m)
+        self.enter_ratio = float(enter_ratio)
+        self.hold_ratio = float(hold_ratio)
+        self.release_threshold_m = float(release_threshold_m)
+        self.samples = deque()
+        self.reset()
+
+    def reset(self):
+        self.samples.clear()
+        self.state = self.NONE
+        self.output_x = 0.0
+        self.output_y = 0.0
+        self.last_forward = 0.0
+        self.last_left = 0.0
+        self.window_forward = 0.0
+        self.window_left = 0.0
+
+    @staticmethod
+    def _project(dx, dy):
+        forward = dx * BODY_FORWARD_BASIS[0] + dy * BODY_FORWARD_BASIS[1]
+        left = dx * BODY_LEFT_BASIS[0] + dy * BODY_LEFT_BASIS[1]
+        return forward, left
+
+    @staticmethod
+    def _dominates(primary, secondary, threshold, ratio):
+        return abs(primary) >= threshold and abs(primary) >= ratio * abs(secondary)
+
+    def update(self, dx, dy, stamp):
+        forward, left = self._project(float(dx), float(dy))
+        self.last_forward = forward
+        self.last_left = left
+        stamp = float(stamp)
+        self.samples.append((stamp, forward, left))
+        cutoff = stamp - self.window_sec
+        while self.samples and self.samples[0][0] < cutoff:
+            self.samples.popleft()
+
+        window_forward = sum(sample[1] for sample in self.samples)
+        window_left = sum(sample[2] for sample in self.samples)
+        self.window_forward = window_forward
+        self.window_left = window_left
+        enter_forward = self._dominates(
+            window_forward, window_left,
+            self.activation_threshold_m, self.enter_ratio,
+        )
+        enter_left = self._dominates(
+            window_left, window_forward,
+            self.activation_threshold_m, self.enter_ratio,
+        )
+
+        if self.state == self.FORWARD_BACK:
+            if self._dominates(
+                window_forward, window_left,
+                self.release_threshold_m, self.hold_ratio,
+            ):
+                pass
+            elif enter_left:
+                self.state = self.LEFT_RIGHT
+            else:
+                self.state = self.NONE
+        elif self.state == self.LEFT_RIGHT:
+            if self._dominates(
+                window_left, window_forward,
+                self.release_threshold_m, self.hold_ratio,
+            ):
+                pass
+            elif enter_forward:
+                self.state = self.FORWARD_BACK
+            else:
+                self.state = self.NONE
+        elif enter_forward:
+            self.state = self.FORWARD_BACK
+        elif enter_left:
+            self.state = self.LEFT_RIGHT
+
+        emitted_x = forward if self.state == self.FORWARD_BACK else 0.0
+        emitted_y = left if self.state == self.LEFT_RIGHT else 0.0
+        self.output_x += emitted_x
+        self.output_y += emitted_y
+        return emitted_x, emitted_y
+
+
 def pose_tuple(msg):
     p, q = msg.pose.position, msg.pose.orientation
     return (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
@@ -79,12 +186,20 @@ class VrTargetBridge(Node):
         self.target_anchor = {name: None for name in ("left", "right", "body")}
         self.last_target = {name: None for name in ("left", "right", "body")}
         self.vr_anchor = None
+        self.previous_body_position = None
         self.previous_control_mode = None
         self.scales = {
             "left": float(os.getenv("R1PRO_VR_LEFT_POSITION_SCALE", "1.0")),
             "right": float(os.getenv("R1PRO_VR_RIGHT_POSITION_SCALE", "1.0")),
             "body": float(os.getenv("R1PRO_VR_HEAD_POSITION_SCALE", "1.0")),
         }
+        self.body_horizontal_gate = BodyHorizontalGate(
+            window_sec=os.getenv("R1PRO_BODY_GATE_WINDOW_SEC", "0.15"),
+            activation_threshold_m=os.getenv("R1PRO_BODY_GATE_ACTIVATION_M", "0.008"),
+            enter_ratio=os.getenv("R1PRO_BODY_GATE_ENTER_RATIO", "1.5"),
+            hold_ratio=os.getenv("R1PRO_BODY_GATE_HOLD_RATIO", "1.2"),
+            release_threshold_m=os.getenv("R1PRO_BODY_GATE_RELEASE_M", "0.003"),
+        )
         self.create_subscription(PoseStamped, "/left_current_pose", lambda m: self.set_target("left", m), 10)
         self.create_subscription(PoseStamped, "/right_current_pose", lambda m: self.set_target("right", m), 10)
         self.create_subscription(PoseStamped, "/body_current_pose", lambda m: self.set_target("body", m), 10)
@@ -124,8 +239,11 @@ class VrTargetBridge(Node):
     def reanchor(self, vr):
         self.vr_anchor = vr
         self.target_anchor = dict(self.last_target)
+        self.previous_body_position = vr["body"][0]
+        self.body_horizontal_gate.reset()
         self.get_logger().info(
-            "mode 0 VR zero pose anchored to current three Isaac targets"
+            "mode 0 VR zero pose anchored to current three Isaac targets; "
+            "body horizontal single-axis gate reset"
         )
 
     def mapped_pose(self, side, current):
@@ -133,7 +251,20 @@ class VrTargetBridge(Node):
         p, q = current
         delta = map_vector(tuple(p[i] - p0[i] for i in range(3)))
         anchor = self.target_anchor[side]
-        position = tuple(anchor[i] + self.scales[side] * delta[i] for i in range(3))
+        if side == "body":
+            previous = self.previous_body_position
+            if previous is None:
+                previous = p
+            step = map_vector(tuple(p[i] - previous[i] for i in range(3)))
+            self.previous_body_position = p
+            self.body_horizontal_gate.update(step[0], step[1], time.monotonic())
+            position = (
+                anchor[0] + self.scales[side] * self.body_horizontal_gate.output_x,
+                anchor[1] + self.scales[side] * self.body_horizontal_gate.output_y,
+                anchor[2] + self.scales[side] * delta[2],
+            )
+        else:
+            position = tuple(anchor[i] + self.scales[side] * delta[i] for i in range(3))
         # Galaxea reports the inverse sense of the desired USD target-frame
         # delta: pitch-up must rotate the corresponding target axis upward.
         r_delta_vr = mat_mul(quat_matrix(q0), transpose(quat_matrix(q)))
