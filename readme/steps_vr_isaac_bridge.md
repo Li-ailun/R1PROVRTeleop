@@ -33,10 +33,19 @@ ros2 run teleoperation_ros2 vr_vr_data_receiver_node \
 
 终端 1：启动 VR 接入版 Isaac
 
+默认加入门控：
 ```bash
 cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_isaac_target_bridge
 ./scripts/start_isaac_vr_targets.sh
 ```
+
+临时取消门控：
+```bash
+cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_isaac_target_bridge
+R1PRO_BODY_HORIZONTAL_GATE_ENABLED=false \
+./scripts/start_isaac_vr_targets.sh
+```
+
 
 终端中应该陆续出现：
 

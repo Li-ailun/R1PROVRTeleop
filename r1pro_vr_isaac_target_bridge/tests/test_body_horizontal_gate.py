@@ -31,6 +31,32 @@ class BodyHorizontalGateTest(unittest.TestCase):
         self.assertAlmostEqual(forward, 0.003, places=8)
         self.assertAlmostEqual(left, -0.001, places=8)
 
+    def test_gate_disabled_uses_original_absolute_body_mapping(self):
+        position = vr_targets.body_target_position(
+            anchor=(1.0, 2.0, 3.0),
+            mapped_delta=(0.4, -0.2, 0.1),
+            scale=0.5,
+            gate_output=(99.0, 99.0),
+            gate_enabled=False,
+        )
+        self.assertEqual(position, (1.2, 1.9, 3.05))
+
+    def test_gate_enabled_uses_filtered_horizontal_and_original_vertical(self):
+        position = vr_targets.body_target_position(
+            anchor=(1.0, 2.0, 3.0),
+            mapped_delta=(0.4, -0.2, 0.1),
+            scale=0.5,
+            gate_output=(0.03, -0.01),
+            gate_enabled=True,
+        )
+        self.assertEqual(position, (1.015, 1.995, 3.05))
+
+    def test_boolean_environment_value_accepts_only_explicit_true_false(self):
+        self.assertTrue(vr_targets.parse_bool("true"))
+        self.assertFalse(vr_targets.parse_bool("false"))
+        with self.assertRaises(ValueError):
+            vr_targets.parse_bool("maybe")
+
     @staticmethod
     def mapped_from_operator(forward, left):
         # Inverse of the orthonormal operator-frame projection calibrated

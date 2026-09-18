@@ -64,6 +64,30 @@ def map_vector(v):
     return (v[2], -v[0], v[1])
 
 
+def parse_bool(value):
+    normalized = str(value).strip().lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    raise ValueError(f"expected true or false, received {value!r}")
+
+
+def body_target_position(
+    anchor,
+    mapped_delta,
+    scale,
+    gate_output,
+    gate_enabled,
+):
+    horizontal = gate_output if gate_enabled else mapped_delta[:2]
+    return (
+        anchor[0] + scale * horizontal[0],
+        anchor[1] + scale * horizontal[1],
+        anchor[2] + scale * mapped_delta[2],
+    )
+
+
 # The current live run confirms that map_vector() already produces aligned
 # horizontal axes: +X forward and +Y left.  Keep the gate projection explicit
 # so a future mode-0 yaw calibration can replace it without changing the gate.
@@ -200,11 +224,17 @@ class VrTargetBridge(Node):
             hold_ratio=os.getenv("R1PRO_BODY_GATE_HOLD_RATIO", "1.2"),
             release_threshold_m=os.getenv("R1PRO_BODY_GATE_RELEASE_M", "0.003"),
         )
+        self.body_horizontal_gate_enabled = parse_bool(
+            os.getenv("R1PRO_BODY_HORIZONTAL_GATE_ENABLED", "true")
+        )
         self.create_subscription(PoseStamped, "/left_current_pose", lambda m: self.set_target("left", m), 10)
         self.create_subscription(PoseStamped, "/right_current_pose", lambda m: self.set_target("right", m), 10)
         self.create_subscription(PoseStamped, "/body_current_pose", lambda m: self.set_target("body", m), 10)
         self.create_timer(0.005, self.receive_vr)
-        self.get_logger().info("Ready: left/right controllers drive hand spheres; HMD drives BodyTarget")
+        self.get_logger().info(
+            "Ready: left/right controllers drive hand spheres; HMD drives "
+            f"BodyTarget; horizontal_gate={self.body_horizontal_gate_enabled}"
+        )
 
     def set_target(self, side, msg):
         pose = pose_tuple(msg)
@@ -252,16 +282,24 @@ class VrTargetBridge(Node):
         delta = map_vector(tuple(p[i] - p0[i] for i in range(3)))
         anchor = self.target_anchor[side]
         if side == "body":
-            previous = self.previous_body_position
-            if previous is None:
-                previous = p
-            step = map_vector(tuple(p[i] - previous[i] for i in range(3)))
-            self.previous_body_position = p
-            self.body_horizontal_gate.update(step[0], step[1], time.monotonic())
-            position = (
-                anchor[0] + self.scales[side] * self.body_horizontal_gate.output_x,
-                anchor[1] + self.scales[side] * self.body_horizontal_gate.output_y,
-                anchor[2] + self.scales[side] * delta[2],
+            if self.body_horizontal_gate_enabled:
+                previous = self.previous_body_position
+                if previous is None:
+                    previous = p
+                step = map_vector(tuple(p[i] - previous[i] for i in range(3)))
+                self.previous_body_position = p
+                self.body_horizontal_gate.update(
+                    step[0], step[1], time.monotonic()
+                )
+            position = body_target_position(
+                anchor=anchor,
+                mapped_delta=delta,
+                scale=self.scales[side],
+                gate_output=(
+                    self.body_horizontal_gate.output_x,
+                    self.body_horizontal_gate.output_y,
+                ),
+                gate_enabled=self.body_horizontal_gate_enabled,
             )
         else:
             position = tuple(anchor[i] + self.scales[side] * delta[i] for i in range(3))

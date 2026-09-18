@@ -59,12 +59,25 @@ left    = mapped_y
 参数集中在 `config/bridge.env`：
 
 ```text
+R1PRO_BODY_HORIZONTAL_GATE_ENABLED=true
 R1PRO_BODY_GATE_WINDOW_SEC=0.15
 R1PRO_BODY_GATE_ACTIVATION_M=0.008
 R1PRO_BODY_GATE_ENTER_RATIO=1.5
 R1PRO_BODY_GATE_HOLD_RATIO=1.2
 R1PRO_BODY_GATE_RELEASE_M=0.003
 ```
+
+门控默认开启。临时进行无门控基准对比时，在启动 Isaac 的同一个终端执行：
+
+```bash
+export R1PRO_BODY_HORIZONTAL_GATE_ENABLED=false
+./scripts/start_isaac_vr_targets.sh
+```
+
+`false` 会让 BodyTarget 水平位置完全走加入门控前的绝对锚定映射，X/Y
+可以同时变化。该环境变量只影响当前终端；新终端直接运行启动脚本时，
+`bridge.env` 会恢复默认 `true`。启动日志中的 `horizontal_gate=True/False`
+可用于确认本次状态。
 
 不启动 Isaac、OCS2 或机器人命令，仅用实时 `/vr_pose` 验证门控准确度：
 
