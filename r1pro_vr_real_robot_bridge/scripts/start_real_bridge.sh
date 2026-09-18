@@ -37,7 +37,13 @@ python3 -m r1pro_real_bridge.command_adapter --ros-args \
   -p base_stop_angular_rps:="$R1PRO_BASE_STOP_ANGULAR_RPS" \
   -p base_stop_duration_sec:="$R1PRO_BASE_STOP_DURATION_SEC" & PIDS+=("$!")
 python3 -m r1pro_real_bridge.vr_target_bridge --ros-args \
-  -p target_ready_delay_sec:="$R1PRO_VR_TARGET_READY_DELAY_SEC" & PIDS+=("$!")
+  -p target_ready_delay_sec:="$R1PRO_VR_TARGET_READY_DELAY_SEC" \
+  -p body_horizontal_gate_enabled:="$R1PRO_REAL_BODY_HORIZONTAL_GATE_ENABLED" \
+  -p body_gate_window_sec:="$R1PRO_REAL_BODY_GATE_WINDOW_SEC" \
+  -p body_gate_activation_m:="$R1PRO_REAL_BODY_GATE_ACTIVATION_M" \
+  -p body_gate_enter_ratio:="$R1PRO_REAL_BODY_GATE_ENTER_RATIO" \
+  -p body_gate_hold_ratio:="$R1PRO_REAL_BODY_GATE_HOLD_RATIO" \
+  -p body_gate_release_m:="$R1PRO_REAL_BODY_GATE_RELEASE_M" & PIDS+=("$!")
 python3 -m r1pro_real_bridge.gripper_adapter --ros-args \
   -p motion_enabled:="$R1PRO_REAL_MOTION_ENABLED" \
   -p dry_run:="$R1PRO_REAL_DRY_RUN" \

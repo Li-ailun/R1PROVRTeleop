@@ -35,11 +35,65 @@ def pose_tuple(msg):
     return (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
 
 
+class RealBodyHorizontalGate:
+    """Apply the validated single-axis gate after the existing real mapping."""
+
+    def __init__(
+        self,
+        enabled,
+        window_sec,
+        activation_threshold_m,
+        enter_ratio,
+        hold_ratio,
+        release_threshold_m,
+    ):
+        self.enabled = bool(enabled)
+        self.gate = vr_math.BodyHorizontalGate(
+            window_sec=window_sec,
+            activation_threshold_m=activation_threshold_m,
+            enter_ratio=enter_ratio,
+            hold_ratio=hold_ratio,
+            release_threshold_m=release_threshold_m,
+        )
+        self.previous = None
+
+    def reset(self, current):
+        self.previous = tuple(current) if current is not None else None
+        self.gate.reset()
+
+    def position(self, anchor, vr_anchor, current, stamp):
+        mapped_delta = vr_math.map_vector(tuple(
+            float(current[index]) - float(vr_anchor[index])
+            for index in range(3)
+        ))
+        if self.enabled:
+            previous = self.previous if self.previous is not None else current
+            mapped_step = vr_math.map_vector(tuple(
+                float(current[index]) - float(previous[index])
+                for index in range(3)
+            ))
+            self.previous = tuple(current)
+            self.gate.update(mapped_step[0], mapped_step[1], stamp)
+        return vr_math.body_target_position(
+            anchor=anchor,
+            mapped_delta=mapped_delta,
+            scale=1.0,
+            gate_output=(self.gate.output_x, self.gate.output_y),
+            gate_enabled=self.enabled,
+        )
+
+
 class RealVrTargetBridge(Node):
     def __init__(self):
         super().__init__("r1pro_real_vr_target_bridge")
         self.declare_parameter("target_rate_hz", 20.0)
         self.declare_parameter("target_ready_delay_sec", 0.5)
+        self.declare_parameter("body_horizontal_gate_enabled", True)
+        self.declare_parameter("body_gate_window_sec", 0.15)
+        self.declare_parameter("body_gate_activation_m", 0.008)
+        self.declare_parameter("body_gate_enter_ratio", 1.5)
+        self.declare_parameter("body_gate_hold_ratio", 1.2)
+        self.declare_parameter("body_gate_release_m", 0.003)
         self.current = {side: None for side in ("left", "right", "body")}
         self.target_anchor = dict(self.current)
         self.last_target = dict(self.current)
@@ -49,6 +103,17 @@ class RealVrTargetBridge(Node):
         self.ready_delay = TargetReadyDelay(
             float(self.get_parameter("target_ready_delay_sec").value))
         self.targets_ready = False
+        self.body_horizontal_gate = RealBodyHorizontalGate(
+            enabled=bool(self.get_parameter(
+                "body_horizontal_gate_enabled").value),
+            window_sec=float(self.get_parameter("body_gate_window_sec").value),
+            activation_threshold_m=float(self.get_parameter(
+                "body_gate_activation_m").value),
+            enter_ratio=float(self.get_parameter("body_gate_enter_ratio").value),
+            hold_ratio=float(self.get_parameter("body_gate_hold_ratio").value),
+            release_threshold_m=float(self.get_parameter(
+                "body_gate_release_m").value),
+        )
         self.target_publishers = {
             side: self.create_publisher(Pose, f"/{side}_target", 1)
             for side in self.current
@@ -63,6 +128,9 @@ class RealVrTargetBridge(Node):
         self.create_timer(1.0 / float(self.get_parameter("target_rate_hz").value),
                           self.publish_targets)
         self.publish_ready(False)
+        self.get_logger().info(
+            "Real BodyTarget horizontal single-axis gate "
+            f"enabled={self.body_horizontal_gate.enabled}")
 
     def current_cb(self, side, msg):
         value = pose_tuple(msg)
@@ -90,7 +158,15 @@ class RealVrTargetBridge(Node):
         p, q = current
         delta = vr_math.map_vector(tuple(float(p[i]) - float(p0[i]) for i in range(3)))
         anchor = self.target_anchor[side]
-        position = tuple(anchor[i] + delta[i] for i in range(3))
+        if side == "body" and hasattr(self, "body_horizontal_gate"):
+            position = self.body_horizontal_gate.position(
+                anchor=anchor[:3],
+                vr_anchor=p0,
+                current=p,
+                stamp=time.monotonic(),
+            )
+        else:
+            position = tuple(anchor[i] + delta[i] for i in range(3))
         r_anchor_vr = vr_math.quat_matrix(q0)
         r_current_vr = vr_math.quat_matrix(q)
         if side == "body":
@@ -147,12 +223,14 @@ class RealVrTargetBridge(Node):
         entered_mode0, ready = self.ready_delay.update(mode, time.monotonic())
         if mode != 0:
             self.vr_anchor = None
+            self.body_horizontal_gate.reset(None)
             self.publish_ready(False)
             return
         if entered_mode0 or self.vr_anchor is None:
             self.vr_anchor = vr
             self.target_anchor = dict(self.current)
             self.last_target = dict(self.current)
+            self.body_horizontal_gate.reset(vr["body"][0])
             self.publish_current_targets()
             self.publish_ready(False)
             self.get_logger().info(
@@ -164,12 +242,14 @@ class RealVrTargetBridge(Node):
             # three targets coincident with the latest measured robot poses.
             self.vr_anchor = vr
             self.target_anchor = dict(self.current)
+            self.body_horizontal_gate.reset(vr["body"][0])
             self.publish_current_targets()
             self.publish_ready(False)
             return
         if not self.targets_ready:
             self.vr_anchor = vr
             self.target_anchor = dict(self.current)
+            self.body_horizontal_gate.reset(vr["body"][0])
             self.publish_current_targets()
             self.publish_ready(True)
             self.get_logger().info(

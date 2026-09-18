@@ -71,7 +71,7 @@ ros2 launch localization_app localization.py \
 
 
 
-
+测试dry-run：
 cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 
 # 终端1
@@ -88,6 +88,7 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 ######################
 正式启用实机运动时，用下面三个终端。
 终端1：启动实机桥并开放运动
+默认开启门控
 cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 
 export R1PRO_RESET_MAX_SPEED_DEG_S=10.0
@@ -96,6 +97,12 @@ export R1PRO_REAL_DRY_RUN=false
 export R1PRO_REAL_MOTION_ENABLED=true
 
 ./scripts/start_real_bridge.sh
+
+#
+显示给出取消门控：
+R1PRO_REAL_BODY_HORIZONTAL_GATE_ENABLED=false \
+./scripts/start_real_bridge.sh
+#
 终端2：启动21D三目标OCS2
 cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 

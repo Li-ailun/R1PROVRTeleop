@@ -37,6 +37,24 @@ Isaac-only `right_joint2` sign conversion at both boundaries.
 - upper-body inter-frame command limit: **8 degrees per joint**.
 - VR reset completion: every upper-body joint within **2 degrees** for
   **0.5 seconds**, with a **15 second** timeout.
+- BodyTarget horizontal single-axis gate: **enabled**.
+
+The real VR bridge preserves its validated position and orientation mappings.
+Only the already-mapped BodyTarget horizontal increments pass through the same
+single-axis gate validated in Isaac:
+
+```text
+window = 0.15 s
+activation = 0.008 m
+enter ratio = 1.5
+hold ratio = 1.2
+release = 0.003 m
+```
+
+Each frame may add forward/backward X or left/right Y, never both. Rejected
+secondary increments are discarded rather than accumulated or replayed. Hand
+targets, BodyTarget Z, and all orientations bypass this gate. Leaving mode 0,
+mode-0 re-entry, and target settling reset its window and accumulated output.
 
 If any torso or arm desired joint changes by more than this limit relative to
 the last accepted frame, the complete upper-body frame is rejected, the base
@@ -96,6 +114,12 @@ export R1PRO_RESET_STABLE_DURATION_SEC=0.5
 export R1PRO_RESET_TIMEOUT_SEC=15.0
 export R1PRO_RESET_MAX_SPEED_DEG_S=20.0
 export R1PRO_VR_TARGET_READY_DELAY_SEC=0.5
+export R1PRO_REAL_BODY_HORIZONTAL_GATE_ENABLED=true
+export R1PRO_REAL_BODY_GATE_WINDOW_SEC=0.15
+export R1PRO_REAL_BODY_GATE_ACTIVATION_M=0.008
+export R1PRO_REAL_BODY_GATE_ENTER_RATIO=1.5
+export R1PRO_REAL_BODY_GATE_HOLD_RATIO=1.2
+export R1PRO_REAL_BODY_GATE_RELEASE_M=0.003
 export R1PRO_OCS_REARM_SETTLE_SEC=0.0
 export R1PRO_BASE_RELEASE_LINEAR_MPS=0.04
 export R1PRO_BASE_RELEASE_ANGULAR_RPS=0.08
@@ -104,6 +128,16 @@ export R1PRO_BASE_STOP_LINEAR_MPS=0.02
 export R1PRO_BASE_STOP_ANGULAR_RPS=0.04
 export R1PRO_BASE_STOP_DURATION_SEC=0.15
 ```
+
+For a one-run comparison against the original unfiltered BodyTarget mapping:
+
+```bash
+R1PRO_REAL_BODY_HORIZONTAL_GATE_ENABLED=false \
+./scripts/start_real_bridge.sh
+```
+
+The next plain invocation returns to the default enabled state. The bridge log
+prints `Real BodyTarget horizontal single-axis gate enabled=True/False`.
 
 The real OCS2 launcher isolates its local model description on
 `/r1pro/ocs2/robot_description`. The state adapter validates that it contains

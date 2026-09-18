@@ -19,6 +19,8 @@ with patch.object(Node, "__init__", return_value=None), \
      patch.object(RealVrTargetBridge, "declare_parameter"), \
      patch.object(RealVrTargetBridge, "get_parameter",
                   return_value=SimpleNamespace(value=20.0)), \
+     patch.object(RealVrTargetBridge, "get_logger",
+                  return_value=SimpleNamespace(info=lambda *_: None)), \
      patch.object(RealVrTargetBridge, "create_publisher",
                   side_effect=lambda *args: Publisher()), \
      patch.object(RealVrTargetBridge, "create_subscription"), \
