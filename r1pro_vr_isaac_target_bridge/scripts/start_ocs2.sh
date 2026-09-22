@@ -35,4 +35,4 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-"$R1PRO_WBC_BASELINE/scripts/start_ocs2_mobile.sh"
+"$ROOT/scripts/start_ocs2_sim_overlay.sh"

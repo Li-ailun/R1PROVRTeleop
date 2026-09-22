@@ -4,6 +4,7 @@
 
 #include "ocs2_arm_controller/control/CtrlComponent.h"
 #include "ocs2_arm_controller/Ocs2ArmController.h"
+#include <ocs2_mobile_manipulator/cost/DynamicBaseReferenceCost.h>
 #include <ocs2_controller_common/rt/ThreadScheduling.h>
 #include <ocs2_core/thread_support/ThreadPool.h>
 #include <ament_index_cpp/get_package_share_directory.hpp>
@@ -114,6 +115,12 @@ namespace ocs2::mobile_manipulator
         base_odom_subscription_ = node_->create_subscription<nav_msgs::msg::Odometry>(
             base_odom_topic_, rclcpp::QoS(10),
             std::bind(&CtrlComponent::baseOdomCallback, this, std::placeholders::_1));
+        if (interface_->getDynamicBaseReference())
+        {
+            body_target_intent_subscription_ = node_->create_subscription<geometry_msgs::msg::Pose>(
+                "/body_target", rclcpp::QoS(10),
+                std::bind(&CtrlComponent::bodyTargetIntentCallback, this, std::placeholders::_1));
+        }
 
         RCLCPP_INFO(node_->get_logger(),
                     "Mobile base I/O enabled: stateDim=%zu inputDim=%zu armDim=%zu, odom='%s', cmd='%s'",
@@ -219,6 +226,35 @@ namespace ocs2::mobile_manipulator
         base_odom_arrival_ns_.store(node_->now().nanoseconds(), std::memory_order_relaxed);
         base_odom_received_.store(true, std::memory_order_relaxed);
         base_odom_sequence_.fetch_add(1, std::memory_order_release);  // even: sample complete
+
+        if (auto reference = interface_->getDynamicBaseReference())
+        {
+            const Eigen::Vector3d pose(p.x, p.y, yaw);
+            const Eigen::Vector3d twist(msg->twist.twist.linear.x,
+                                        msg->twist.twist.linear.y,
+                                        msg->twist.twist.angular.z);
+            const auto before = reference->get().mode;
+            reference->updateMeasuredBase(pose, twist, node_->now().seconds());
+            const auto after = reference->get();
+            if (after.mode != before)
+            {
+                RCLCPP_INFO(node_->get_logger(),
+                    "Dynamic base reference mode=%s ref=[%.3f %.3f %.3f] weights=[%.2f %.2f %.2f]",
+                    DynamicBaseReference::modeName(after.mode), after.pose.x(), after.pose.y(),
+                    after.pose.z(), after.weights.x(), after.weights.y(), after.weights.z());
+            }
+        }
+    }
+
+    void CtrlComponent::bodyTargetIntentCallback(const geometry_msgs::msg::Pose::SharedPtr msg)
+    {
+        auto reference = interface_->getDynamicBaseReference();
+        if (!reference || !msg || !std::isfinite(msg->position.x) || !std::isfinite(msg->position.y)) return;
+        const Eigen::Vector2d current(msg->position.x, msg->position.y);
+        if (body_target_previous_valid_)
+            reference->updateBodyTargetIntent(current - body_target_previous_xy_, node_->now().seconds());
+        body_target_previous_xy_ = current;
+        body_target_previous_valid_ = true;
     }
 
     bool CtrlComponent::baseFeedbackReady(const rclcpp::Time& /*time*/) const
@@ -524,8 +560,13 @@ namespace ocs2::mobile_manipulator
         // observe the new snapshot before the first solve starts.
         interface_->setPostureNominalState(observation_.state);
         interface_->captureElbowDirectionReference(observation_.state, observation_.time);
+        if (auto reference = interface_->getDynamicBaseReference(); reference && observation_.state.size() >= 3)
+        {
+            reference->initialize(observation_.state.head<3>(), observation_.time);
+            body_target_previous_valid_ = false;
+        }
         RCLCPP_INFO(node_->get_logger(),
-                    "Captured current 21D state as this OCS2 session's posture nominal and elbow entry reference");
+                    "Captured current 21D state as this OCS2 session's posture nominal and elbow entry reference, plus dynamic base hold point");
 
         TargetTrajectories target_trajectories;
 

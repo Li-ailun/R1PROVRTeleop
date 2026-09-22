@@ -154,12 +154,44 @@ export R1PRO_OCS2_SETTLE_SECONDS=2.0
 
 ## Real OCS2 overlay
 
-The real-robot path uses a module-owned `ocs2_arm_controller` overlay. Its only
-behavioral change samples `node_->now()` when checking odometry freshness,
-instead of comparing a callback arrival time against the earlier timestamp at
-the start of a controller cycle. This prevents fresh 100 Hz odometry from
-being rejected due to a small negative scheduling race. It does not change the
-21D model, MPC, costs, constraints, targets, limits, or command mapping.
+The real-robot path uses module-owned `ocs2_arm_controller` and
+`ocs2_mobile_manipulator` overlays. They contain both the validated Wuji-style
+elbow-entry reference and a Pink-style dynamic base reference cost. The 21D
+state/input definitions, three target tasks, joint constraints and command
+mapping remain unchanged.
+
+The base reference is selected from mapped BodyTarget horizontal increments,
+before optimization:
+
+```text
+STATIONARY   : hold x, y and yaw at the latest settled measured pose
+FORWARD_BACK : release x; keep the previous y and yaw references
+LEFT_RIGHT   : release y; keep the previous x and yaw references
+```
+
+When target intent becomes quiet and measured odometry remains below the stop
+thresholds for the settle duration, the current measured pose becomes the new
+stationary hold point. It is therefore not permanently tied to the mode-0
+entry pose. Yaw is wrapped across `[-pi, pi]`. The MPC reads the changing cost
+snapshot without taking the ROS state-machine mutex.
+
+Defaults are conservative and can be overridden before `start_ocs2.sh`:
+
+```bash
+export R1PRO_BASE_REFERENCE_ENABLED=true
+export R1PRO_BASE_REFERENCE_STATIONARY_X_WEIGHT=2.0
+export R1PRO_BASE_REFERENCE_STATIONARY_Y_WEIGHT=8.0
+export R1PRO_BASE_REFERENCE_STATIONARY_YAW_WEIGHT=8.0
+export R1PRO_BASE_REFERENCE_INTENT_WINDOW_SEC=0.30
+export R1PRO_BASE_REFERENCE_ENTER_M=0.010
+export R1PRO_BASE_REFERENCE_RELEASE_M=0.004
+export R1PRO_BASE_REFERENCE_STOP_LINEAR_MPS=0.025
+export R1PRO_BASE_REFERENCE_STOP_ANGULAR_RPS=0.035
+export R1PRO_BASE_REFERENCE_SETTLE_SEC=0.30
+```
+
+Controller logs report every transition as `STATIONARY`, `FORWARD_BACK`, or
+`LEFT_RIGHT`, together with the active reference and weights.
 
 Build it once, and rebuild it after changing its source:
 

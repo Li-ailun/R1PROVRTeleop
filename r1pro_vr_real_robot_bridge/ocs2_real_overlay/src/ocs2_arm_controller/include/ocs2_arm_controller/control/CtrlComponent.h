@@ -29,6 +29,7 @@
 #include <ocs2_mpc/MPC_MRT_Interface.h>
 #include <ocs2_msgs/msg/mpc_observation.hpp>
 #include <geometry_msgs/msg/twist.hpp>
+#include <geometry_msgs/msg/pose.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rcl_interfaces/msg/set_parameters_result.hpp>
@@ -374,6 +375,7 @@ namespace ocs2::mobile_manipulator
         void setupPublisher();
         void setupMobileBaseIo();
         void baseOdomCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
+        void bodyTargetIntentCallback(const geometry_msgs::msg::Pose::SharedPtr msg);
         void publishBaseCommand(const vector_t& input) const;
         void handleWaistReference(const std_msgs::msg::Float64MultiArray::SharedPtr& msg);
 
@@ -389,6 +391,7 @@ namespace ocs2::mobile_manipulator
         rclcpp::Publisher<std_msgs::msg::Int32>::SharedPtr fsm_command_publisher_;
         rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr base_command_publisher_;
         rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr base_odom_subscription_;
+        rclcpp::Subscription<geometry_msgs::msg::Pose>::SharedPtr body_target_intent_subscription_;
 
         // Visualization component
         std::unique_ptr<ocs2::controller_common::Ocs2PinocchioVisualizer> visualizer_;
@@ -450,6 +453,8 @@ namespace ocs2::mobile_manipulator
         std::atomic<double> base_yaw_{0.0};
         std::atomic<int64_t> base_odom_arrival_ns_{0};
         std::atomic_bool base_odom_received_{false};
+        bool body_target_previous_valid_{false};
+        Eigen::Vector2d body_target_previous_xy_{Eigen::Vector2d::Zero()};
         bool waist_reference_enabled_{false};
         bool torso_joint2_safety_enabled_{false};
         double torso_joint2_safety_upper_bound_{0.0};
