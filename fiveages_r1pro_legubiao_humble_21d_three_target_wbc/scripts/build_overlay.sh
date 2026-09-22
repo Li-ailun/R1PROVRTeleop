@@ -24,4 +24,5 @@ cd "$ROOT/ros_ws"
 colcon build \
   --symlink-install \
   --event-handlers console_cohesion+ \
+  --packages-select ocs2_mobile_manipulator ocs2_arm_controller \
   --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF

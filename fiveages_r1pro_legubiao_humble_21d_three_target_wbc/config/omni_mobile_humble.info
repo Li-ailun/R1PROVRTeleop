@@ -286,6 +286,38 @@ finalEndEffector
     }
 }
 
+; Pink-style dynamic base task. The validated upstream BodyTarget gate owns
+; X/Y direction selection. OCS2 releases only that translation axis and keeps
+; the orthogonal translation and yaw close to the latest settled hold point.
+baseReference
+{
+  activate true
+  stationaryWeights
+  {
+    (0,0) 2.0
+    (1,0) 8.0
+    (2,0) 8.0
+  }
+  forwardBackWeights
+  {
+    (0,0) 0.0
+    (1,0) 8.0
+    (2,0) 8.0
+  }
+  leftRightWeights
+  {
+    (0,0) 2.0
+    (1,0) 0.0
+    (2,0) 8.0
+  }
+  intentWindowSec        0.30
+  intentEnterThreshold   0.010
+  intentReleaseThreshold 0.004
+  stopLinearVelocity     0.025
+  stopAngularVelocity    0.035
+  stopSettleTime         0.30
+}
+
 bodyRelative
 {
   activate                   false

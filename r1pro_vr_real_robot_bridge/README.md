@@ -152,13 +152,13 @@ window:
 export R1PRO_OCS2_SETTLE_SECONDS=2.0
 ```
 
-## Real OCS2 overlay
+## Unified OCS2 source
 
-The real-robot path uses module-owned `ocs2_arm_controller` and
-`ocs2_mobile_manipulator` overlays. They contain both the validated Wuji-style
-elbow-entry reference and a Pink-style dynamic base reference cost. The 21D
-state/input definitions, three target tasks, joint constraints and command
-mapping remain unchanged.
+The real and Isaac paths use the same `ocs2_arm_controller` and
+`ocs2_mobile_manipulator` packages built by the FiveAges 21D WBC project.
+That project is the only owner of the model, algorithms, costs, constraints,
+Wuji-style elbow-entry reference, Pink-style dynamic base reference, and their
+formal parameters. This bridge owns only real-robot transport and safety.
 
 The base reference is selected from mapped BodyTarget horizontal increments,
 before optimization:
@@ -175,20 +175,8 @@ stationary hold point. It is therefore not permanently tied to the mode-0
 entry pose. Yaw is wrapped across `[-pi, pi]`. The MPC reads the changing cost
 snapshot without taking the ROS state-machine mutex.
 
-Defaults are conservative and can be overridden before `start_ocs2.sh`:
-
-```bash
-export R1PRO_BASE_REFERENCE_ENABLED=true
-export R1PRO_BASE_REFERENCE_STATIONARY_X_WEIGHT=2.0
-export R1PRO_BASE_REFERENCE_STATIONARY_Y_WEIGHT=8.0
-export R1PRO_BASE_REFERENCE_STATIONARY_YAW_WEIGHT=8.0
-export R1PRO_BASE_REFERENCE_INTENT_WINDOW_SEC=0.30
-export R1PRO_BASE_REFERENCE_ENTER_M=0.010
-export R1PRO_BASE_REFERENCE_RELEASE_M=0.004
-export R1PRO_BASE_REFERENCE_STOP_LINEAR_MPS=0.025
-export R1PRO_BASE_REFERENCE_STOP_ANGULAR_RPS=0.035
-export R1PRO_BASE_REFERENCE_SETTLE_SEC=0.30
-```
+The validated defaults are stored only in the canonical
+`config/omni_mobile_humble.info`; the real bridge does not override them.
 
 Controller logs report every transition as `STATIONARY`, `FORWARD_BACK`, or
 `LEFT_RIGHT`, together with the active reference and weights.
@@ -196,12 +184,12 @@ Controller logs report every transition as `STATIONARY`, `FORWARD_BACK`, or
 Build it once, and rebuild it after changing its source:
 
 ```bash
-cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
-./scripts/build_ocs2_real_overlay.sh
+cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_21d_three_target_wbc
+./scripts/build_overlay.sh
 ```
 
-`start_ocs2.sh` refuses to run unless this exact overlay is active. Generated
-build, install, and log artifacts remain under `cache/ocs2_real_overlay/`.
+`start_ocs2.sh` refuses to run unless both OCS2 packages resolve to the
+canonical FiveAges install directory.
 
 ## Start
 

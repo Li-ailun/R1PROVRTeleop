@@ -50,6 +50,7 @@ namespace ocs2::mobile_manipulator
     class ElbowDirectionReference;
     struct ElbowDirectionParameters;
     struct WaistReference;
+    class DynamicBaseReference;
 
     /**
      * Optional in-memory overrides for model frames after reading task.info.
@@ -93,6 +94,10 @@ namespace ocs2::mobile_manipulator
         void clearElbowDirectionReference();
         void setWaistReference(const Eigen::Vector3d& q);
         void clearWaistReference();
+        std::shared_ptr<DynamicBaseReference> getDynamicBaseReference() const
+        {
+            return dynamicBaseReferencePtr_;
+        }
 
         ddp::Settings& ddpSettings() { return ddpSettings_; }
 
@@ -258,6 +263,7 @@ namespace ocs2::mobile_manipulator
         vector_t initialState_;
         QuadraticInputCost* quadraticInputCostPtr_ = nullptr;
         std::shared_ptr<WaistReference> waistReferencePtr_;
+        std::shared_ptr<DynamicBaseReference> dynamicBaseReferencePtr_;
         std::shared_ptr<ElbowDirectionReference> elbowDirectionReferencePtr_;
         std::array<std::string, 6> elbowDirectionFrames_{};
         scalar_t elbowDirectionAxisEpsilon_ = 1e-4;

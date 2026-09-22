@@ -63,6 +63,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ocs2_mobile_manipulator/constraint/MobileManipulatorSelfCollisionConstraint.h"
 #include "ocs2_mobile_manipulator/constraint/EnvironmentCollisionConstraint.h"
 #include "ocs2_mobile_manipulator/cost/QuadraticInputCost.h"
+#include "ocs2_mobile_manipulator/cost/DynamicBaseReferenceCost.h"
 #include "ocs2_mobile_manipulator/cost/WaistReferenceCost.h"
 #include "ocs2_mobile_manipulator/dynamics/DefaultManipulatorDynamics.h"
 #include "ocs2_mobile_manipulator/dynamics/FloatingArmManipulatorDynamics.h"
@@ -217,6 +218,31 @@ namespace ocs2::mobile_manipulator
             throw std::runtime_error("Failed to retain the posture-cost session reference");
         }
         problem_.costPtr->add("inputCost", std::move(quadraticInputCost));
+
+        bool activateDynamicBaseReference = false;
+        loadData::loadPtreeValue(pt, activateDynamicBaseReference, "baseReference.activate", false);
+        if (activateDynamicBaseReference)
+        {
+            if (baseStateDim != 3)
+                throw std::runtime_error("baseReference requires mobile state [x, y, yaw]");
+            DynamicBaseReferenceConfig config;
+            loadData::loadEigenMatrix(taskFile, "baseReference.stationaryWeights", config.stationaryWeights);
+            loadData::loadEigenMatrix(taskFile, "baseReference.forwardBackWeights", config.forwardBackWeights);
+            loadData::loadEigenMatrix(taskFile, "baseReference.leftRightWeights", config.leftRightWeights);
+            loadData::loadPtreeValue(pt, config.intentWindowSec, "baseReference.intentWindowSec", false);
+            loadData::loadPtreeValue(pt, config.intentEnterThreshold, "baseReference.intentEnterThreshold", false);
+            loadData::loadPtreeValue(pt, config.intentReleaseThreshold, "baseReference.intentReleaseThreshold", false);
+            loadData::loadPtreeValue(pt, config.stopLinearVelocity, "baseReference.stopLinearVelocity", false);
+            loadData::loadPtreeValue(pt, config.stopAngularVelocity, "baseReference.stopAngularVelocity", false);
+            loadData::loadPtreeValue(pt, config.stopSettleTime, "baseReference.stopSettleTime", false);
+            dynamicBaseReferencePtr_ = std::make_shared<DynamicBaseReference>(config);
+            problem_.stateCostPtr->add("dynamicBaseReference",
+                std::make_unique<DynamicBaseReferenceCost>(dynamicBaseReferencePtr_));
+            std::cerr << "dynamicBaseReference enabled: stationary="
+                      << config.stationaryWeights.transpose() << " forwardBack="
+                      << config.forwardBackWeights.transpose() << " leftRight="
+                      << config.leftRightWeights.transpose() << '\n';
+        }
 
         bool activateWaistReference = false;
         loadData::loadPtreeValue(pt, activateWaistReference, "waistReference.activate", false);

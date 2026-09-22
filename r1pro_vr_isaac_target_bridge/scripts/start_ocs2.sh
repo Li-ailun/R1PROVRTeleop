@@ -35,4 +35,4 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-"$ROOT/scripts/start_ocs2_sim_overlay.sh"
+"$ROOT/scripts/start_ocs2_canonical.sh"

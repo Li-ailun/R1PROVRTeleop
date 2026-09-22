@@ -11,21 +11,21 @@
 
 实机 VR DDS 与仿真 DDS 被隔离：入口进程只读取实机 `/vr_pose`，通过 localhost UDP 传递 VR 帧；Isaac/OCS2 仍保持 `ROS_DOMAIN_ID=87`、`ROS_LOCALHOST_ONLY=1`。
 
-## 仿真 OCS2 overlay
+## 统一 OCS2 真源
 
-本桥现在包含独立的 `ocs2_sim_overlay`，复制当前实机验证版本中的
-Wuji 肘部保持和 Pink 风格动态底盘保持，用于在 Isaac 中先验证底盘分配效果。
-它不修改 FiveAges 21D WBC 源码，也不影响实机桥。
+仿真与实机统一使用 FiveAges 21D WBC 中的 OCS2 模型、算法、cost、
+constraint 和正式参数。本桥只负责 VR/Isaac 目标映射和仿真传输，不保存
+OCS2 源码副本，也不追加优化策略。
 
-首次使用或修改 overlay 源码后编译：
+首次使用或修改共享 OCS2 源码后统一编译：
 
 ```bash
-cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_isaac_target_bridge
-./scripts/build_ocs2_sim_overlay.sh
+cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_21d_three_target_wbc
+./scripts/build_overlay.sh
 ```
 
 `start_ocs2.sh` 会强制验证 `ocs2_mobile_manipulator` 和
-`ocs2_arm_controller` 都来自本桥的仿真 overlay，否则拒绝启动。动态底盘保持
+`ocs2_arm_controller` 都来自 FiveAges 统一安装目录，否则拒绝启动。动态底盘保持
 直接采用已有单轴 BodyTarget 门控结论：X 释放底盘 x，Y 释放底盘 y；目标停止且
 Isaac odom 稳定后捕获新的 x/y/yaw 保持点，不再次进行 X/Y 比例判断。
 

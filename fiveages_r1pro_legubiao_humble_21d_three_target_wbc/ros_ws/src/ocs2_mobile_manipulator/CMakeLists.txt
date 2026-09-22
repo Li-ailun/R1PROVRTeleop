@@ -24,6 +24,7 @@ add_library(${PROJECT_NAME}
         src/FactoryFunctions.cpp
         src/MobileManipulatorPreComputation.cpp
         src/MobileManipulatorPinocchioMapping.cpp
+        src/cost/DynamicBaseReferenceCost.cpp
         src/cost/WaistReferenceCost.cpp
         src/constraint/EndEffectorConstraint.cpp
         src/constraint/BodyPoseConstraint.cpp
@@ -95,6 +96,11 @@ if(BUILD_TESTING)
             test/testElbowDirectionConstraint.cpp
     )
     target_link_libraries(${PROJECT_NAME}_elbow_direction_test ${PROJECT_NAME})
+
+    ament_add_gtest(${PROJECT_NAME}_dynamic_base_reference_test
+            test/testDynamicBaseReferenceCost.cpp
+    )
+    target_link_libraries(${PROJECT_NAME}_dynamic_base_reference_test ${PROJECT_NAME})
 
     if(ocs2_robotic_assets_FOUND)
         ament_add_gtest(${PROJECT_NAME}_test

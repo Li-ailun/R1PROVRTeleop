@@ -20,10 +20,6 @@ if [[ -f "$ROOT/cache/vendor_interfaces/install/setup.bash" ]]; then
 fi
 source "$R1PRO_WBC_ROOT/../fiveages_r1pro_legubiao_humble_18d_dual_target_wbc/ros_ws/install/setup.bash"
 source "$R1PRO_WBC_ROOT/ros_ws/install/setup.bash"
-export R1PRO_OCS2_REAL_OVERLAY_INSTALL="$ROOT/cache/ocs2_real_overlay/install"
-if [[ -f "$R1PRO_OCS2_REAL_OVERLAY_INSTALL/setup.bash" ]]; then
-  source "$R1PRO_OCS2_REAL_OVERLAY_INSTALL/setup.bash"
-fi
 export R1PRO_MOBILE_ROOT="$R1PRO_WBC_ROOT"
 export R1PRO_MODEL_ROOT="$R1PRO_WBC_ROOT"
 export R1PRO_BASELINE_ROOT="$R1PRO_WBC_ROOT/../fiveages_r1pro_legubiao_humble_18d_dual_target_wbc"
