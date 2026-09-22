@@ -2,10 +2,14 @@
 set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/source_env.sh"
+python3 -c 'from hdas_msg.msg import FeedbackStatus' 2>/dev/null || {
+  echo "[ERROR] Missing local hdas_msg safety interface. Run ./scripts/build_vendor_interfaces.sh" >&2
+  exit 1
+}
 exec 9>"$ROOT/cache/locks/real_bridge.lock"
 flock -n 9 || { echo "[ERROR] Real bridge is already running." >&2; exit 1; }
 
-for topic in /localization/odom_results /hdas/feedback_torso /hdas/feedback_arm_left /hdas/feedback_arm_right /hdas/feedback_gripper_left /hdas/feedback_gripper_right; do
+for topic in /localization/odom_results /hdas/feedback_torso /hdas/feedback_arm_left /hdas/feedback_arm_right /hdas/feedback_gripper_left /hdas/feedback_gripper_right /hdas/feedback_status_torso /hdas/feedback_status_arm_left /hdas/feedback_status_arm_right; do
   info="$(timeout 5s ros2 topic info "$topic" 2>&1 || true)"
   grep -Eq 'Publisher count: [1-9]' <<<"$info" || { echo "[ERROR] $topic has no publisher" >&2; exit 1; }
 done
@@ -35,7 +39,9 @@ python3 -m r1pro_real_bridge.command_adapter --ros-args \
   -p base_release_duration_sec:="$R1PRO_BASE_RELEASE_DURATION_SEC" \
   -p base_stop_linear_mps:="$R1PRO_BASE_STOP_LINEAR_MPS" \
   -p base_stop_angular_rps:="$R1PRO_BASE_STOP_ANGULAR_RPS" \
-  -p base_stop_duration_sec:="$R1PRO_BASE_STOP_DURATION_SEC" & PIDS+=("$!")
+  -p base_stop_duration_sec:="$R1PRO_BASE_STOP_DURATION_SEC" \
+  -p safety_history_sec:="$R1PRO_SAFETY_HISTORY_SEC" \
+  -p safety_log_dir:="$ROOT/logs/safety" & PIDS+=("$!")
 python3 -m r1pro_real_bridge.vr_target_bridge --ros-args \
   -p target_ready_delay_sec:="$R1PRO_VR_TARGET_READY_DELAY_SEC" \
   -p body_horizontal_gate_enabled:="$R1PRO_REAL_BODY_HORIZONTAL_GATE_ENABLED" \

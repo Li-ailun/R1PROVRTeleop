@@ -62,6 +62,99 @@ class JointStepDecision:
     violation: JointStepViolation | None = None
 
 
+@dataclass(frozen=True)
+class HardwareBlockageEvent:
+    component: str
+    joint: str
+    error_code: int
+    descriptions: tuple[str, ...]
+    detected_at: float
+
+
+class HardwareBlockageLatch:
+    """Permanent process-lifetime latch for any nonzero vendor error code."""
+
+    BLOCKAGE_ERROR_BIT = 1 << 17
+
+    def __init__(self):
+        self.event = None
+
+    @property
+    def latched(self):
+        return self.event is not None
+
+    def observe(self, component, joint, error_code, descriptions, now):
+        if self.event is not None:
+            return self.event
+        code = int(error_code)
+        descriptions = tuple(str(value) for value in descriptions)
+        if code == 0:
+            return None
+        self.event = HardwareBlockageEvent(
+            str(component), str(joint), code, descriptions, float(now))
+        return self.event
+
+
+class VrHeadMotionTracker:
+    """Track raw HMD pose and its relative motion from each mode-0 entry."""
+
+    def __init__(self):
+        self.anchor = None
+        self.previous_mode = None
+
+    @staticmethod
+    def _normalized_quaternion(values):
+        quaternion = tuple(float(value) for value in values)
+        if len(quaternion) != 4:
+            raise ValueError("head quaternion must contain four values")
+        norm = math.sqrt(sum(value * value for value in quaternion))
+        if norm < 1.0e-12:
+            raise ValueError("head quaternion norm is zero")
+        return tuple(value / norm for value in quaternion)
+
+    @staticmethod
+    def _relative_rpy(anchor, current):
+        ax, ay, az, aw = anchor
+        cx, cy, cz, cw = current
+        # inverse(anchor) * current, both normalized xyzw quaternions
+        x = aw * cx - ax * cw - ay * cz + az * cy
+        y = aw * cy + ax * cz - ay * cw - az * cx
+        z = aw * cz - ax * cy + ay * cx - az * cw
+        w = aw * cw + ax * cx + ay * cy + az * cz
+        roll = math.atan2(2.0 * (w * x + y * z),
+                          1.0 - 2.0 * (x * x + y * y))
+        pitch = math.asin(max(-1.0, min(1.0, 2.0 * (w * y - z * x))))
+        yaw = math.atan2(2.0 * (w * z + x * y),
+                         1.0 - 2.0 * (y * y + z * z))
+        return roll, pitch, yaw
+
+    def update(self, position, quaternion, control_mode):
+        position = tuple(float(value) for value in position)
+        if len(position) != 3:
+            raise ValueError("head position must contain three values")
+        quaternion = self._normalized_quaternion(quaternion)
+        mode = int(control_mode)
+        if mode != 0:
+            self.anchor = None
+        elif self.previous_mode != 0 or self.anchor is None:
+            self.anchor = (position, quaternion)
+        self.previous_mode = mode
+        if self.anchor is None:
+            delta_position = None
+            delta_rpy = None
+        else:
+            delta_position = tuple(value - origin
+                                   for value, origin in zip(position, self.anchor[0]))
+            delta_rpy = self._relative_rpy(self.anchor[1], quaternion)
+        return {
+            "position": position,
+            "quaternion": quaternion,
+            "control_mode": mode,
+            "delta_position": delta_position,
+            "delta_rpy_rad": delta_rpy,
+        }
+
+
 class JointStepGuard:
     """Latch when one upper-body command changes too far in one frame."""
 

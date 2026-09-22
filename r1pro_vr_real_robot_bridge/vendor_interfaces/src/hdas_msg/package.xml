@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>hdas_msg</name>
+  <version>0.0.0</version>
+  <description>Minimal x86-compatible R1 Pro HDAS monitoring interfaces.</description>
+  <maintainer email="local@example.com">R1PROVRTeleop</maintainer>
+  <license>Proprietary interface compatibility definition</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <build_depend>rosidl_default_generators</build_depend>
+  <exec_depend>rosidl_default_runtime</exec_depend>
+  <depend>std_msgs</depend>
+  <member_of_group>rosidl_interface_packages</member_of_group>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

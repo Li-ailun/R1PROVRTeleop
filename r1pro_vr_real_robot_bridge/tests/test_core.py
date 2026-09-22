@@ -26,6 +26,8 @@ from r1pro_real_bridge.core import (
     from_topic_hardware_command,
     to_topic_hardware_state,
     yaw_from_quaternion,
+    HardwareBlockageLatch,
+    VrHeadMotionTracker,
 )
 from r1pro_real_bridge.sequential_launch import (
     REAL_STARTUP_SETTLE_SECONDS,
@@ -103,6 +105,59 @@ class GateTests(unittest.TestCase):
         result = evaluate_gate(10.0, self.fresh_states, self.fresh_commands, 2, True,
                                self.policy)
         self.assertEqual((result.state, result.reason), ("READY", "fsm_not_3"))
+
+
+class HardwareBlockageLatchTests(unittest.TestCase):
+    def test_latches_on_vendor_blockage_description(self):
+        latch = HardwareBlockageLatch()
+        event = latch.observe(
+            "torso", "w1", 131072, ["BLOCKAGE_PROTECTION"], 12.5)
+        self.assertTrue(latch.latched)
+        self.assertEqual(event.component, "torso")
+        self.assertEqual(event.joint, "w1")
+        self.assertEqual(event.error_code, 131072)
+
+    def test_latches_on_blockage_bit_even_without_description(self):
+        latch = HardwareBlockageLatch()
+        event = latch.observe("left_arm", "joint4", 131072, [], 2.0)
+        self.assertIsNotNone(event)
+        self.assertTrue(latch.latched)
+
+    def test_zero_does_not_latch_but_any_nonzero_vendor_error_does(self):
+        latch = HardwareBlockageLatch()
+        self.assertIsNone(latch.observe("torso", "w1", 0, [], 1.0))
+        event = latch.observe("torso", "w1", 4, ["OTHER"], 2.0)
+        self.assertIsNotNone(event)
+        self.assertTrue(latch.latched)
+
+    def test_latch_is_permanent_for_process_lifetime(self):
+        latch = HardwareBlockageLatch()
+        first = latch.observe("torso", "w1", 131072,
+                              ["BLOCKAGE_PROTECTION"], 1.0)
+        second = latch.observe("torso", "w2", 131072,
+                               ["BLOCKAGE_PROTECTION"], 2.0)
+        self.assertIs(second, first)
+        self.assertEqual(latch.event.joint, "w1")
+
+
+class VrHeadMotionTrackerTests(unittest.TestCase):
+    def test_mode_zero_entry_is_zero_delta_then_tracks_position_and_yaw(self):
+        tracker = VrHeadMotionTracker()
+        first = tracker.update([1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0], 0)
+        half = math.radians(10.0) / 2.0
+        moved = tracker.update([1.1, 1.8, 3.05],
+                               [0.0, 0.0, math.sin(half), math.cos(half)], 0)
+        self.assertEqual(first["delta_position"], (0.0, 0.0, 0.0))
+        for actual, expected in zip(moved["delta_position"], (0.1, -0.2, 0.05)):
+            self.assertAlmostEqual(actual, expected)
+        self.assertAlmostEqual(math.degrees(moved["delta_rpy_rad"][2]), 10.0)
+
+    def test_leaving_and_reentering_mode_zero_reanchors(self):
+        tracker = VrHeadMotionTracker()
+        tracker.update([0, 0, 0], [0, 0, 0, 1], 0)
+        tracker.update([1, 0, 0], [0, 0, 0, 1], 2)
+        reentered = tracker.update([2, 0, 0], [0, 0, 0, 1], 0)
+        self.assertEqual(reentered["delta_position"], (0.0, 0.0, 0.0))
 
 
 class JointStepGuardTests(unittest.TestCase):

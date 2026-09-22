@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+grep -Fq 'BLOCKAGE_PROTECTION' "$ROOT/src/r1pro_real_bridge/command_adapter.py"
+grep -Fq 'HardwareBlockageLatch' "$ROOT/src/r1pro_real_bridge/command_adapter.py"
+grep -Fq '/hdas/feedback_status_' "$ROOT/src/r1pro_real_bridge/command_adapter.py"
+grep -Fq 'hardware_error_latched' "$ROOT/src/r1pro_real_bridge/command_adapter.py"
+grep -Fq 'build_vendor_interfaces.sh' "$ROOT/README.md"
+grep -Fq 'cache/vendor_interfaces/install/setup.bash' "$ROOT/scripts/source_env.sh"
+test -f "$ROOT/vendor_interfaces/src/hdas_msg/msg/FeedbackStatus.msg"
+test -f "$ROOT/vendor_interfaces/src/hdas_msg/msg/FeedbackStatusDetail.msg"
+
+echo "Hardware blockage safety wiring OK"

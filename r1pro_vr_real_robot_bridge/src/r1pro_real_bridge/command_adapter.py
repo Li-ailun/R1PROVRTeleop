@@ -1,24 +1,30 @@
 """Gate and translate unchanged OCS2 outputs to official R1 Pro commands."""
 
+import copy
 import math
 import time
+from dataclasses import asdict
 
 import rclpy
 from geometry_msgs.msg import Twist, TwistStamped
+from hdas_msg.msg import FeedbackStatus
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, Int32, String
 from teleoperation_msg_ros2.msg import VrPose
 
-from .core import (BaseMotionHysteresis, FreshnessPolicy, JointStepGuard,
+from .core import (BaseMotionHysteresis, FreshnessPolicy, HardwareBlockageLatch,
+                   JointStepGuard,
                    MODEL_JOINT_NAMES,
                    OcsRearmGate, RESET_JOINT_POSITIONS, ResetController,
                    apply_joint_step_safety, evaluate_gate,
                    evaluate_vr_mode,
                    from_topic_hardware_command, positions_in_name_order,
                    mode_transition_requires_rearm, ramp_positions,
-                   select_command_route, split_model_command)
+                   select_command_route, split_model_command,
+                   VrHeadMotionTracker)
+from .safety_history import SafetyHistoryRecorder
 
 
 FSM_QOS = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -44,12 +50,17 @@ class RealCommandAdapter(Node):
         self.declare_parameter("base_stop_linear_mps", 0.02)
         self.declare_parameter("base_stop_angular_rps", 0.04)
         self.declare_parameter("base_stop_duration_sec", 0.15)
+        self.declare_parameter("safety_history_sec", 10.0)
+        self.declare_parameter("safety_log_dir", "logs/safety")
         self.motion_enabled = bool(self.get_parameter("motion_enabled").value)
         self.dry_run = bool(self.get_parameter("dry_run").value)
         self.policy = FreshnessPolicy(
             float(self.get_parameter("state_timeout").value),
             float(self.get_parameter("command_timeout").value))
         rate = float(self.get_parameter("publish_rate_hz").value)
+        self.safety_history = SafetyHistoryRecorder(
+            str(self.get_parameter("safety_log_dir").value),
+            float(self.get_parameter("safety_history_sec").value), rate)
         self.joint_step_guard = JointStepGuard(
             float(self.get_parameter("max_joint_step_deg").value))
         self.reset_controller = ResetController(
@@ -79,6 +90,8 @@ class RealCommandAdapter(Node):
         self.latest_measured = None
         self.latest_command = None
         self.latest_base = Twist()
+        self.last_sent_upper = None
+        self.last_sent_base = [0.0, 0.0, 0.0]
         self.control_mode = None
         self.targets_ready = False
         self.reset_command = None
@@ -89,6 +102,12 @@ class RealCommandAdapter(Node):
         self.last_base_motion_state = None
         self.last_base_motion_state_at = None
         self.tick = 0
+        self.hardware_blockage = HardwareBlockageLatch()
+        self.vr_head_tracker = VrHeadMotionTracker()
+        self.latest_vr_head = None
+        self.raw_feedback = {
+            group: {"position": [], "velocity": [], "effort": []}
+            for group in ("torso", "left", "right")}
 
         self.base_pub = self.create_publisher(
             TwistStamped, "/motion_target/target_speed_chassis", 10)
@@ -111,7 +130,78 @@ class RealCommandAdapter(Node):
         self.create_subscription(
             Bool, "/r1pro/real/vr_targets_ready", self.targets_ready_cb,
             FSM_QOS)
+        for component in ("torso", "arm_left", "arm_right", "chassis"):
+            self.create_subscription(
+                FeedbackStatus, f"/hdas/feedback_status_{component}",
+                lambda msg, name=component: self.hardware_status_cb(name, msg),
+                qos_profile_sensor_data)
+        for group, topic in (
+                ("torso", "/hdas/feedback_torso"),
+                ("left", "/hdas/feedback_arm_left"),
+                ("right", "/hdas/feedback_arm_right")):
+            self.create_subscription(
+                JointState, topic,
+                lambda msg, name=group: self.raw_feedback_cb(name, msg),
+                qos_profile_sensor_data)
         self.create_timer(1.0 / rate, self.publish_commands)
+
+    def raw_feedback_cb(self, group, message):
+        self.raw_feedback[group] = {
+            "position": list(message.position),
+            "velocity": list(message.velocity),
+            "effort": list(message.effort),
+        }
+
+    def hardware_status_cb(self, component, message):
+        was_latched = self.hardware_blockage.latched
+        for error in message.errors:
+            event = self.hardware_blockage.observe(
+                component, error.name, error.error_code,
+                error.error_description, time.monotonic())
+            if event is not None:
+                break
+        if self.hardware_blockage.latched and not was_latched:
+            event = self.hardware_blockage.event
+            descriptions = "|".join(event.descriptions) or "BLOCKAGE_PROTECTION"
+            self.get_logger().fatal(
+                "\033[91m[HARDWARE ERROR] PERMANENT HOLD LATCHED: "
+                f"component={event.component} joint={event.joint} "
+                f"error_code={event.error_code} description={descriptions}; "
+                "OCS2 forced to FSM=2, chassis zeroed, measured upper-body hold "
+                "selected. Restart the real bridge only after inspecting and "
+                "clearing the physical/driver fault.\033[0m")
+            dump_path = self.safety_history.dump(asdict(event))
+            self.get_logger().fatal(
+                f"\033[91m[HARDWARE ERROR] Pre-fault history saved: "
+                f"{dump_path}\033[0m")
+            self.publish_hardware_blockage_hold(time.monotonic(), force_fsm=True)
+
+    def record_safety_snapshot(self, now):
+        command = None if self.latest_command is None else list(self.latest_command)
+        measured = None if self.latest_measured is None else list(self.latest_measured)
+        errors = None
+        if command is not None and measured is not None:
+            errors = [target - actual for target, actual in zip(command, measured)]
+        self.safety_history.append({
+            "monotonic_sec": float(now),
+            "wall_time_sec": time.time(),
+            "fsm_state": self.fsm_state,
+            "control_mode": self.control_mode,
+            "targets_ready": self.targets_ready,
+            "gate": None if self.last_gate is None else list(self.last_gate),
+            "joint_names": list(MODEL_JOINT_NAMES),
+            "joint_command_rad": command,
+            "joint_sent_rad": (None if self.last_sent_upper is None else
+                               list(self.last_sent_upper)),
+            "joint_measured_rad": measured,
+            "joint_error_rad": errors,
+            "raw_feedback": copy.deepcopy(self.raw_feedback),
+            "base_raw": [self.latest_base.linear.x, self.latest_base.linear.y,
+                         self.latest_base.angular.z],
+            "base_sent": list(self.last_sent_base),
+            "base_motion_state": self.base_motion_filter.state,
+            "vr_head": self.latest_vr_head,
+        })
 
     def command_cb(self, msg):
         try:
@@ -155,6 +245,13 @@ class RealCommandAdapter(Node):
     def vr_cb(self, msg):
         now = time.monotonic()
         new_mode = int(msg.control_mode)
+        try:
+            self.latest_vr_head = self.vr_head_tracker.update(
+                msg.head_position, msg.head_quaternion, new_mode)
+        except ValueError as error:
+            self.get_logger().error(
+                f"Invalid VR head pose for safety history: {error}",
+                throttle_duration_sec=1.0)
         previous_mode = self.control_mode
         if mode_transition_requires_rearm(previous_mode, new_mode):
             self.ocs_rearm.begin(self.fsm_state, now)
@@ -226,6 +323,24 @@ class RealCommandAdapter(Node):
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = "base_link"
         self.base_pub.publish(msg)
+        self.last_sent_base = [0.0, 0.0, 0.0]
+
+    def publish_hardware_blockage_hold(self, now, force_fsm=False):
+        if force_fsm or self.fsm_state != 2:
+            self.publish_fsm_command(2, now, force=force_fsm)
+        status = String()
+        status.data = "HOLD:hardware_error_latched"
+        self.gate_pub.publish(status)
+        self.last_gate = ("HOLD", "hardware_error_latched")
+        if self.dry_run:
+            return
+        if self.latest_measured is not None:
+            groups = split_model_command(self.latest_measured)
+            self.torso_pub.publish(self.joint_message(*groups["torso"]))
+            self.left_pub.publish(self.joint_message(*groups["left"]))
+            self.right_pub.publish(self.joint_message(*groups["right"]))
+            self.last_sent_upper = tuple(self.latest_measured)
+        self.publish_zero_base()
 
     def publish_base_motion_state(self, now=None):
         now = time.monotonic() if now is None else float(now)
@@ -244,6 +359,10 @@ class RealCommandAdapter(Node):
 
     def publish_commands(self):
         now = time.monotonic()
+        self.record_safety_snapshot(now)
+        if self.hardware_blockage.latched:
+            self.publish_hardware_blockage_hold(now)
+            return
         gate = evaluate_gate(now, self.state_stamps, self.command_stamps,
                              self.fsm_state, self.motion_enabled, self.policy)
         previous_reset_state = self.reset_controller.state
@@ -376,6 +495,7 @@ class RealCommandAdapter(Node):
             self.torso_pub.publish(self.joint_message(*groups["torso"]))
             self.left_pub.publish(self.joint_message(*groups["left"]))
             self.right_pub.publish(self.joint_message(*groups["right"]))
+            self.last_sent_upper = tuple(self.reset_command)
             self.publish_zero_base()
             return
 
@@ -396,6 +516,7 @@ class RealCommandAdapter(Node):
             self.torso_pub.publish(self.joint_message(*groups["torso"]))
             self.left_pub.publish(self.joint_message(*groups["left"]))
             self.right_pub.publish(self.joint_message(*groups["right"]))
+            self.last_sent_upper = tuple(positions)
             if decision.state == "ACTIVE":
                 self.joint_step_guard.commit(self.latest_command)
 
@@ -420,6 +541,7 @@ class RealCommandAdapter(Node):
         msg.twist.linear.y = vy
         msg.twist.angular.z = wz
         self.base_pub.publish(msg)
+        self.last_sent_base = [vx, vy, wz]
 
     def destroy_node(self):
         if not self.dry_run:

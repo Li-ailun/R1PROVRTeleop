@@ -15,6 +15,9 @@ if [[ ! -f "$R1PRO_VR_ROS_OVERLAY" ]]; then
   return 1 2>/dev/null || exit 1
 fi
 source "$R1PRO_VR_ROS_OVERLAY"
+if [[ -f "$ROOT/cache/vendor_interfaces/install/setup.bash" ]]; then
+  source "$ROOT/cache/vendor_interfaces/install/setup.bash"
+fi
 source "$R1PRO_WBC_ROOT/../fiveages_r1pro_legubiao_humble_18d_dual_target_wbc/ros_ws/install/setup.bash"
 source "$R1PRO_WBC_ROOT/ros_ws/install/setup.bash"
 export R1PRO_OCS2_REAL_OVERLAY_INSTALL="$ROOT/cache/ocs2_real_overlay/install"

@@ -176,6 +176,18 @@ build, install, and log artifacts remain under `cache/ocs2_real_overlay/`.
 Prerequisites on the robot are HDAS, `chassis_control_node`,
 `localization_app_node` with `use_lidar=false`, and the VR pose publisher.
 
+Build the module-owned x86 HDAS monitoring interfaces once (and after changing
+their definitions):
+
+```bash
+./scripts/build_vendor_interfaces.sh
+```
+
+The definitions are the exact `FeedbackStatus`, `FeedbackStatusDetail`, and
+`MotorTemp` field layouts copied from the inspected Orin SDK. Generated files
+stay under `cache/vendor_interfaces/`; ARM binaries from Orin are never loaded
+on the workstation.
+
 Terminal 1:
 
 ```bash
@@ -194,6 +206,70 @@ Terminal 3 (optional):
 ```bash
 ./scripts/monitor.sh
 ```
+
+The monitor emits the existing `[REAL21D]` line plus a `[HEALTH]` line. The
+health line aligns all 18 official position commands with raw HDAS feedback by
+joint name and reports the largest position error, measured velocity, effort
+(when supplied by HDAS), source freshness, and measured chassis twist. It also
+subscribes to `feedback_status_*` and arm motor-temperature topics when a
+locally compatible `hdas_msg` package is installed. If that vendor type support
+is absent, monitor startup still succeeds and explicitly reports those payloads
+as unavailable.
+
+An additional `[VR]` line reports the raw HMD position/quaternion and the raw
+position/RPY delta from the latest mode-0 entry anchor. `[HEALTH]` distinguishes
+the raw OCS2 joint command (`ocs=`) from the official command actually sent to
+the robot (`tracking=`), then compares both against HDAS motor feedback. This
+makes the complete VR → target → OCS2 → command adapter → motor response chain
+observable without changing the mapping or solver.
+
+The observation-only stall heuristic prints a red `STALL_SUSPECTED` warning
+only while the real command gate is ACTIVE and all three command/feedback
+groups are fresh. A joint must exceed 5 degrees of following error, remain at
+or below 0.02 rad/s, and satisfy both conditions continuously for 1 second.
+The warning is monitor-only: it never publishes commands, changes FSM state, or
+triggers HOLD. Thresholds can be overridden for one run:
+
+```bash
+export R1PRO_MONITOR_FRESHNESS_SEC=0.30
+export R1PRO_STALL_ERROR_DEG=5.0
+export R1PRO_STALL_VELOCITY_RAD_S=0.02
+export R1PRO_STALL_DURATION_SEC=1.0
+./scripts/monitor.sh
+```
+
+These defaults are deliberately diagnostic rather than a certified motor-stall
+definition. Correlate warnings with HDAS status, temperature, effort/current
+and `/fault_code/hdas` before using measured data to design an automatic
+motion-protection policy.
+
+### Hardware error protection and pre-fault capture
+
+The command adapter directly subscribes to the official torso and arm
+`/hdas/feedback_status_*` topics. Every nonzero vendor `error_code` is treated
+as a confirmed driver fault, not as a heuristic; `BLOCKAGE_PROTECTION` code
+131072 remains explicitly visible in the event. On the first event the bridge
+permanently latches `HOLD:hardware_error_latched` for the process
+lifetime, immediately requests OCS2 FSM=2, repeatedly sends exact-zero chassis
+velocity, and commands the latest measured 18-joint position as upper-body
+hold. No later status frame, VR mode transition, or FSM=3 message can clear the
+latch; inspect and clear the physical/driver fault, then restart the real
+bridge deliberately.
+
+The adapter continuously keeps the preceding 10 seconds of state in memory.
+At the blockage edge it writes one immutable JSONL incident file under:
+
+```text
+logs/safety/hardware_error_<UTC timestamp>.jsonl
+```
+
+The first record contains the vendor event. Remaining records contain the
+pre-fault FSM/mode/gate, all 18 commanded and measured positions and errors,
+raw HDAS position/velocity/effort arrays, raw OCS2 base command, and base-motion
+filter state. It also records the raw HMD position/quaternion and position/RPY
+increments relative to the latest mode-0 entry, the raw OCS2 18-joint command,
+and the command actually sent to the robot. Change the retained duration with
+`R1PRO_SAFETY_HISTORY_SEC`; this recorder performs no control action by itself.
 
 Keep `R1PRO_REAL_MOTION_ENABLED=false` for the first observation-only run.
 Only enable it after confirming the normalized 18D feedback and OCS2 policy.
