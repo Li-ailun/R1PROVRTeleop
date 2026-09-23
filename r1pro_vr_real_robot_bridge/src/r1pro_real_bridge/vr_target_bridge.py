@@ -10,7 +10,7 @@ import rclpy
 from geometry_msgs.msg import Pose, PoseStamped
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 from teleoperation_msg_ros2.msg import VrPose
 
 from .core import TargetReadyDelay
@@ -33,6 +33,28 @@ CONTROLLER_ROTATION_SIGNS = [
 def pose_tuple(msg):
     p, q = msg.pose.position, msg.pose.orientation
     return (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+
+
+def body_gate_diagnostic_text(gate, enabled=True):
+    """Describe the exact decision made by the horizontal gate."""
+    if not enabled:
+        return "state=BYPASS direction=BYPASS"
+    state = gate.state
+    if state == gate.FORWARD_BACK:
+        direction = "FORWARD" if gate.last_forward >= 0.0 else "BACKWARD"
+        emitted = (gate.last_forward, 0.0)
+    elif state == gate.LEFT_RIGHT:
+        direction = "LEFT" if gate.last_left >= 0.0 else "RIGHT"
+        emitted = (0.0, gate.last_left)
+    else:
+        direction = "STATIONARY"
+        emitted = (0.0, 0.0)
+    return (
+        f"state={state} direction={direction} "
+        f"step=({gate.last_forward:+.4f},{gate.last_left:+.4f}) "
+        f"window=({gate.window_forward:+.4f},{gate.window_left:+.4f}) "
+        f"emitted=({emitted[0]:+.4f},{emitted[1]:+.4f})"
+    )
 
 
 class RealBodyHorizontalGate:
@@ -120,6 +142,8 @@ class RealVrTargetBridge(Node):
         }
         self.ready_pub = self.create_publisher(
             Bool, "/r1pro/real/vr_targets_ready", READY_QOS)
+        self.body_gate_diagnostic_pub = self.create_publisher(
+            String, "/r1pro/real/body_gate_state", 10)
         for side in self.current:
             self.create_subscription(
                 PoseStamped, f"/{side}_current_pose",
@@ -165,6 +189,12 @@ class RealVrTargetBridge(Node):
                 current=p,
                 stamp=time.monotonic(),
             )
+            diagnostic = String()
+            diagnostic.data = body_gate_diagnostic_text(
+                self.body_horizontal_gate.gate,
+                enabled=self.body_horizontal_gate.enabled,
+            )
+            self.body_gate_diagnostic_pub.publish(diagnostic)
         else:
             position = tuple(anchor[i] + delta[i] for i in range(3))
         r_anchor_vr = vr_math.quat_matrix(q0)

@@ -45,6 +45,18 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_isaac_target_bridge
 ./scripts/start_ocs2.sh
 ```
 
+Pink-style dynamic base reference is enabled by default. To run a temporary
+gate-only comparison without the OCS2 base-hold cost:
+
+```bash
+export R1PRO_DYNAMIC_BASE_REFERENCE_ENABLED=false
+./scripts/start_ocs2.sh
+```
+
+This changes only the generated runtime task for that launch. The BodyTarget
+single-axis gate remains enabled, and a new terminal returns to the default
+base-reference setting.
+
 终端 3（可选）：
 
 ```bash

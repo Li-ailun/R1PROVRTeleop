@@ -115,9 +115,10 @@ for library in "${CPPAD_LIBRARIES[@]}"; do
   fi
 done
 
-sed -E \
-  "s/^([[:space:]]*recompileLibraries[[:space:]]+)(true|false)/\\1$RECOMPILE/" \
-  "$ROOT/config/omni_mobile_humble.info" > "$RUNTIME_TASK"
+DYNAMIC_BASE_REFERENCE_ENABLED="${R1PRO_DYNAMIC_BASE_REFERENCE_ENABLED:-true}"
+"$ROOT/scripts/render_mobile_task.sh" \
+  "$ROOT/config/omni_mobile_humble.info" "$RUNTIME_TASK" \
+  "$RECOMPILE" "$DYNAMIC_BASE_REFERENCE_ENABLED"
 sed "s|__PROJECT_ROOT__|$ROOT|g" \
   "$ROOT/config/robot.mobile.yaml" > "$RUNTIME_PROFILE"
 
@@ -127,7 +128,11 @@ timeout 2s ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist \
   >/dev/null 2>&1 || true
 
 echo "[INFO] Canonical OCS2: $PACKAGE_PREFIX"
-echo "[INFO] Base reference: Pink-style dynamic hold from canonical task configuration"
+if [[ "$DYNAMIC_BASE_REFERENCE_ENABLED" == true ]]; then
+  echo "[INFO] Base reference: ENABLED (default, Pink-style dynamic hold)"
+else
+  echo "[INFO] Base reference: DISABLED; BodyTarget/base command gates remain active"
+fi
 echo "[INFO] OCS2 model:    21D = base(x,y,yaw) + torso(4) + arms(14)"
 echo "[INFO] Base feedback: /r1pro/odom"
 echo "[INFO] Base command:  OCS2 -> /cmd_vel -> Isaac (direct)"

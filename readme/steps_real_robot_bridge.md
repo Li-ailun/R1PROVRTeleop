@@ -18,6 +18,11 @@ ros2 topic echo /vr_pose
 
 
 
+打开腰部，双臂，底盘话题：
+source ~/galaxea/install/setup.bash
+cd ~/galaxea/install/startup_config/share/startup_config/script
+./robot_startup.sh boot ../sessions.d/ATCStandard/R1PROBody.d/
+
 
 遥控器拨到上上上上（且拨到别的位置，在恢复到上上上上）
 source /opt/ros/humble/setup.bash
@@ -99,9 +104,14 @@ export R1PRO_REAL_MOTION_ENABLED=true
 ./scripts/start_real_bridge.sh
 
 #
-显示给出取消门控：
+1，显示给出取消门控：
 R1PRO_REAL_BODY_HORIZONTAL_GATE_ENABLED=false \
 ./scripts/start_real_bridge.sh
+2，显示给出取消门控：
+export R1PRO_DYNAMIC_BASE_REFERENCE_ENABLED=false
+./scripts/start_ocs2.sh
+
+
 #
 终端2：启动21D三目标OCS2
 cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge

@@ -190,6 +190,18 @@ def quaternion_tuple(orientation):
     return (orientation.x, orientation.y, orientation.z, orientation.w)
 
 
+def base_command_diagnostic_text(raw, sent, motion, raw_age, sent_age):
+    """Format OCS2 raw base output beside the command sent to the robot."""
+    raw_text = "--" if raw is None else (
+        f"({raw[0]:+.3f},{raw[1]:+.3f},{raw[2]:+.3f})")
+    sent_text = "--" if sent is None else (
+        f"({sent[0]:+.3f},{sent[1]:+.3f},{sent[2]:+.3f})")
+    return (
+        f"[OCS2_BASE] raw={raw_text}/{raw_age} "
+        f"sent={sent_text}/{sent_age} motion={motion}"
+    )
+
+
 class Monitor(Node):
     def __init__(self):
         super().__init__("r1pro_real_bridge_monitor")
@@ -245,6 +257,8 @@ class Monitor(Node):
                                  lambda m: self.store("base_raw", m), 10)
         self.create_subscription(String, "/r1pro/real/base_motion_state",
                                  lambda m: self.store("base_motion", m), 10)
+        self.create_subscription(String, "/r1pro/real/body_gate_state",
+                                 lambda m: self.store("body_gate", m), 10)
         self.create_subscription(String, "/r1pro/real/gate_state",
                                  lambda m: self.store("gate", m), 10)
         self.create_subscription(Bool, "/r1pro/real/vr_targets_ready",
@@ -422,6 +436,15 @@ class Monitor(Node):
               f"base_raw={raw_velocity} base_sent={velocity}/"
               f"{self.age('base_cmd', now)} base_motion={base_motion} "
               f"torso={torso} EE({' '.join(errors)}) {body_orientation}", flush=True)
+        body_gate = getattr(self.values.get("body_gate"), "data", "--")
+        print(f"[BODY_GATE] {body_gate}/{self.age('body_gate', now)}", flush=True)
+        raw_values = None if raw is None else (
+            raw.linear.x, raw.linear.y, raw.angular.z)
+        sent_values = None if cmd is None else (
+            cmd.twist.linear.x, cmd.twist.linear.y, cmd.twist.angular.z)
+        print(base_command_diagnostic_text(
+            raw_values, sent_values, base_motion,
+            self.age("base_raw", now), self.age("base_cmd", now)), flush=True)
 
         tracking = joint_tracking_snapshot(
             self.joint_commands, self.joint_measured,

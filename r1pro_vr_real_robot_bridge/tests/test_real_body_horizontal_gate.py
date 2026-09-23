@@ -1,6 +1,7 @@
 import unittest
 
-from r1pro_real_bridge.vr_target_bridge import RealBodyHorizontalGate
+from r1pro_real_bridge.vr_target_bridge import (RealBodyHorizontalGate,
+                                                body_gate_diagnostic_text)
 
 
 class RealBodyHorizontalGateTests(unittest.TestCase):
@@ -76,6 +77,33 @@ class RealBodyHorizontalGateTests(unittest.TestCase):
             stamp=1.0,
         )
         self.assertEqual(position, (4.0, 5.0, 6.0))
+
+    def test_diagnostic_reports_all_four_actual_gate_directions(self):
+        cases = (
+            ((+0.012, +0.001), "state=FORWARD_BACK direction=FORWARD"),
+            ((-0.012, +0.001), "state=FORWARD_BACK direction=BACKWARD"),
+            ((+0.001, +0.012), "state=LEFT_RIGHT direction=LEFT"),
+            ((+0.001, -0.012), "state=LEFT_RIGHT direction=RIGHT"),
+        )
+        for (forward, left), expected in cases:
+            gate = self.make_gate()
+            gate.gate.update(forward, left, 1.0)
+            self.assertIn(expected, body_gate_diagnostic_text(gate.gate))
+
+        forward_gate = self.make_gate()
+        forward_gate.gate.update(0.012, 0.001, 1.0)
+        self.assertEqual(
+            body_gate_diagnostic_text(forward_gate.gate),
+            "state=FORWARD_BACK direction=FORWARD "
+            "step=(+0.0120,+0.0010) window=(+0.0120,+0.0010) "
+            "emitted=(+0.0120,+0.0000)",
+        )
+
+    def test_diagnostic_reports_stationary_when_no_axis_passes_gate(self):
+        gate = self.make_gate()
+        gate.gate.update(0.001, 0.001, 1.0)
+        self.assertIn("state=NONE direction=STATIONARY",
+                      body_gate_diagnostic_text(gate.gate))
 
 
 if __name__ == "__main__":

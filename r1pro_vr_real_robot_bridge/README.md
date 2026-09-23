@@ -175,11 +175,35 @@ stationary hold point. It is therefore not permanently tied to the mode-0
 entry pose. Yaw is wrapped across `[-pi, pi]`. The MPC reads the changing cost
 snapshot without taking the ROS state-machine mutex.
 
+Dynamic base reference is enabled by default. For a temporary gate-only
+comparison, disable only this OCS2 cost before starting OCS2:
+
+```bash
+export R1PRO_DYNAMIC_BASE_REFERENCE_ENABLED=false
+./scripts/start_ocs2.sh
+```
+
+The generated runtime task uses `baseReference.activate=false`; the VR
+BodyTarget single-axis gate, real base-command hysteresis, and safety gates
+remain active. A new terminal restores the default enabled behavior.
+
 The validated defaults are stored only in the canonical
 `config/omni_mobile_humble.info`; the real bridge does not override them.
 
 Controller logs report every transition as `STATIONARY`, `FORWARD_BACK`, or
 `LEFT_RIGHT`, together with the active reference and weights.
+
+`./scripts/monitor.sh` also prints the live upstream gate decision and both
+base-command stages:
+
+```text
+[BODY_GATE] state=FORWARD_BACK direction=FORWARD step=(...) window=(...) emitted=(...)
+[OCS2_BASE] raw=(vx,vy,wz)/age sent=(vx,vy,wz)/age motion=STOPPED|MOVING
+```
+
+`BODY_GATE` is published by the actual VR target gate, rather than inferred by
+the monitor. `raw` is OCS2 `/cmd_vel`; `sent` is the command adapter output on
+`/motion_target/target_speed_chassis` after safety gating and base hysteresis.
 
 Build it once, and rebuild it after changing its source:
 

@@ -42,8 +42,15 @@ RECOMPILE=false
 for name in dynamics_flow_map dynamics_jump_map dynamics_guard_surfaces; do
   [[ -s "$CPPAD/$name/cppad_generated/${name}_lib.so" ]] || RECOMPILE=true
 done
-sed -E "s/^([[:space:]]*recompileLibraries[[:space:]]+)(true|false)/\1$RECOMPILE/" \
-  "$R1PRO_WBC_ROOT/config/omni_mobile_humble.info" >"$TASK"
+DYNAMIC_BASE_REFERENCE_ENABLED="${R1PRO_DYNAMIC_BASE_REFERENCE_ENABLED:-true}"
+"$R1PRO_WBC_ROOT/scripts/render_mobile_task.sh" \
+  "$R1PRO_WBC_ROOT/config/omni_mobile_humble.info" "$TASK" \
+  "$RECOMPILE" "$DYNAMIC_BASE_REFERENCE_ENABLED"
+if [[ "$DYNAMIC_BASE_REFERENCE_ENABLED" == true ]]; then
+  echo "[INFO] Dynamic base reference: ENABLED (default)"
+else
+  echo "[INFO] Dynamic base reference: DISABLED; BodyTarget/base command gates remain active"
+fi
 sed -e "s|__PROJECT_ROOT__/cache/runtime/omni_mobile_humble.info|$TASK|g" \
     -e "s|__PROJECT_ROOT__/cache/ocs2/galaxea_r1pro_omni|$CPPAD|g" \
     -e 's|base_odom_topic: /r1pro/odom|base_odom_topic: /r1pro/real/odom|' \

@@ -2,6 +2,7 @@ import math
 import unittest
 
 from r1pro_real_bridge.monitor import (JointStallMonitor,
+                                       base_command_diagnostic_text,
                                        canonical_joint_name,
                                        joint_tracking_snapshot,
                                        summarize_fault_message,
@@ -29,6 +30,19 @@ class Temperature:
 
 
 class MonitorHealthTests(unittest.TestCase):
+    def test_base_command_diagnostic_distinguishes_ocs2_from_robot_output(self):
+        self.assertEqual(
+            base_command_diagnostic_text(
+                raw=(0.12, -0.03, 0.20),
+                sent=(0.10, 0.00, 0.00),
+                motion="MOVING",
+                raw_age="0.004s",
+                sent_age="0.006s",
+            ),
+            "[OCS2_BASE] raw=(+0.120,-0.030,+0.200)/0.004s "
+            "sent=(+0.100,+0.000,+0.000)/0.006s motion=MOVING",
+        )
+
     def test_canonical_joint_name_matches_official_arm_commands(self):
         self.assertEqual(canonical_joint_name("left_arm_joint3"), "left_joint3")
         self.assertEqual(canonical_joint_name("right_arm_joint7"), "right_joint7")
