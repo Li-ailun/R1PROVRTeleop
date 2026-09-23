@@ -296,9 +296,15 @@ as a confirmed driver fault, not as a heuristic; `BLOCKAGE_PROTECTION` code
 permanently latches `HOLD:hardware_error_latched` for the process
 lifetime, immediately requests OCS2 FSM=2, repeatedly sends exact-zero chassis
 velocity, and commands the latest measured 18-joint position as upper-body
-hold. No later status frame, VR mode transition, or FSM=3 message can clear the
-latch; inspect and clear the physical/driver fault, then restart the real
-bridge deliberately.
+hold. It also publishes a transient-local
+`/r1pro/real/ocs2_emergency_stop=true` request. The watchdog owned by
+`start_ocs2.sh` terminates that script and its private OCS2/ros2_control process
+group with SIGTERM, then uses SIGKILL after a two-second grace period if any
+member remains. It does not kill localization, the real bridge, or unrelated
+ROS processes. The real bridge stays alive and continues the measured-position
+hold and exact-zero chassis command. No later status frame, VR mode transition,
+or FSM=3 message can clear the latch; inspect and clear the physical/driver
+fault, then restart both the real bridge and OCS2 deliberately.
 
 The adapter continuously keeps the preceding 10 seconds of state in memory.
 At the blockage edge it writes one immutable JSONL incident file under:

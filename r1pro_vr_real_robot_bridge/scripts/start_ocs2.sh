@@ -59,11 +59,26 @@ export OCS2_PLANNING_URDF_DIR="$ROOT/cache/runtime/planning_urdf"
 mkdir -p "$OCS2_PLANNING_URDF_DIR"
 
 LAUNCH_PID=""
+WATCHDOG_PID=""
+CLEANED_UP=false
 cleanup() {
+  if [[ "$CLEANED_UP" == true ]]; then
+    return
+  fi
+  CLEANED_UP=true
   timeout 1s ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist \
     '{linear: {x: 0.0, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}' >/dev/null 2>&1 || true
-  [[ -n "$LAUNCH_PID" ]] && kill -INT -- "-$LAUNCH_PID" 2>/dev/null || true
+  [[ -n "$LAUNCH_PID" ]] && kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
+  if [[ -n "$LAUNCH_PID" ]]; then
+    for _ in {1..20}; do
+      kill -0 -- "-$LAUNCH_PID" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL -- "-$LAUNCH_PID" 2>/dev/null || true
+  fi
   [[ -n "$LAUNCH_PID" ]] && wait "$LAUNCH_PID" 2>/dev/null || true
+  [[ -n "$WATCHDOG_PID" ]] && kill -TERM "$WATCHDOG_PID" 2>/dev/null || true
+  [[ -n "$WATCHDOG_PID" ]] && wait "$WATCHDOG_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
@@ -72,6 +87,9 @@ setsid python3 -m r1pro_real_bridge.sequential_launch \
   enable_body:=false enable_gripper:=false enable_arms_target_manager:=false \
   robot_profile:="$PROFILE" &
 LAUNCH_PID=$!
+python3 -m r1pro_real_bridge.ocs2_emergency_stop --ros-args \
+  -p supervisor_pid:="$$" &
+WATCHDOG_PID=$!
 
 deadline=$((SECONDS + 600))
 until timeout 5s ros2 control list_controllers 2>/dev/null | sed $'s/\033\\[[0-9;]*m//g' | \

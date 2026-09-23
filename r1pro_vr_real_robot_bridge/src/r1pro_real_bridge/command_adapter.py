@@ -118,6 +118,8 @@ class RealCommandAdapter(Node):
         self.right_pub = self.create_publisher(
             JointState, "/motion_target/target_joint_state_arm_right", 10)
         self.gate_pub = self.create_publisher(String, "/r1pro/real/gate_state", 1)
+        self.ocs2_emergency_stop_pub = self.create_publisher(
+            Bool, "/r1pro/real/ocs2_emergency_stop", FSM_QOS)
         self.base_motion_state_pub = self.create_publisher(
             String, "/r1pro/real/base_motion_state", 1)
         self.fsm_command_pub = self.create_publisher(Int32, "/fsm_command", 10)
@@ -175,6 +177,13 @@ class RealCommandAdapter(Node):
                 f"\033[91m[HARDWARE ERROR] Pre-fault history saved: "
                 f"{dump_path}\033[0m")
             self.publish_hardware_blockage_hold(time.monotonic(), force_fsm=True)
+            stop = Bool()
+            stop.data = True
+            self.ocs2_emergency_stop_pub.publish(stop)
+            self.get_logger().fatal(
+                "\033[91m[HARDWARE ERROR] OCS2 emergency-stop request "
+                "published; the OCS2 supervisor must terminate its complete "
+                "process group.\033[0m")
 
     def record_safety_snapshot(self, now):
         command = None if self.latest_command is None else list(self.latest_command)
