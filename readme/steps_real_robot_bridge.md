@@ -1,3 +1,4 @@
+###############################
 启动前，实机的 `vr_data_receiver` 发布：
 ```bash
 tmux new-session -d -s vr_receiver_only \
@@ -17,13 +18,16 @@ source ./scripts/source_env.sh
 ros2 topic echo /vr_pose
 
 
-
+################################
 打开腰部，双臂，底盘话题：
 source ~/galaxea/install/setup.bash
 cd ~/galaxea/install/startup_config/share/startup_config/script
 ./robot_startup.sh boot ../sessions.d/ATCStandard/R1PROBody.d/
 
 
+
+
+######################
 遥控器拨到上上上上（且拨到别的位置，在恢复到上上上上）
 source /opt/ros/humble/setup.bash
 source /home/nvidia/galaxea/install/setup.bash
@@ -42,7 +46,7 @@ geometry_msgs/msg/TwistStamped \
 
 
 
-
+####################
 打开odom：
 source /opt/ros/humble/setup.bash
 source /home/nvidia/galaxea/install/setup.bash
@@ -80,30 +84,40 @@ ros2 launch localization_app localization.py \
 ######################
 正式启用实机运动时，用下面三个终端。
 终端1：启动实机桥并开放运动
-默认开启门控
+#
+默认参数：
+默认启用：启用实机运动和30s内的10°/s慢速复位
+R1PRO_RESET_MAX_SPEED_DEG_S=10.0
+R1PRO_RESET_TIMEOUT_SEC=30.0
+R1PRO_REAL_DRY_RUN=false
+R1PRO_REAL_MOTION_ENABLED=true
+#
 cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
-
-export R1PRO_RESET_MAX_SPEED_DEG_S=10.0
-export R1PRO_RESET_TIMEOUT_SEC=30.0
-export R1PRO_REAL_DRY_RUN=false
-export R1PRO_REAL_MOTION_ENABLED=true
-
 ./scripts/start_real_bridge.sh
 
+###
 #
-1，显示给出取消门控：
+1，显示给出取消body水平门控：
+cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 R1PRO_REAL_BODY_HORIZONTAL_GATE_ENABLED=false \
 ./scripts/start_real_bridge.sh
-2，显示给出取消底盘约束：
+#
+2，显示给出取消底盘约束但不取消body水平门控：
+cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 export R1PRO_DYNAMIC_BASE_REFERENCE_ENABLED=false
 ./scripts/start_ocs2.sh
-
-
 #
+###
+
+###
 终端2：启动21D三目标OCS2
 cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 
 ./scripts/start_ocs2.sh
+###
+
+
+###
 终端3：监控
 cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 
@@ -111,7 +125,7 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 确认监控出现：
 gate=ACTIVE:ready
 fsm=3
-
+###
 
 
 
@@ -156,3 +170,266 @@ errors:
   error_code: 0
   error_description: []
 ---
+
+
+
+###
+实机桥打开后的默认参数：
+在一个没有预先 `export R1PRO_*` 覆盖变量的新终端中，执行：
+
+```bash
+cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
+./scripts/start_real_bridge.sh
+```
+
+会采用以下默认配置。
+
+### 1. 实机运动开关
+
+```bash
+R1PRO_REAL_MOTION_ENABLED=true
+R1PRO_REAL_DRY_RUN=false
+```
+
+含义：
+
+- 允许发布真实机器人命令；
+- 不是 dry-run；
+- 底盘、腰部、双臂和夹爪命令会发到实机。
+
+### 2. 复位参数
+
+```bash
+R1PRO_RESET_TOLERANCE_DEG=2.0
+R1PRO_RESET_STABLE_DURATION_SEC=0.5
+R1PRO_RESET_TIMEOUT_SEC=30.0
+R1PRO_RESET_MAX_SPEED_DEG_S=10.0
+```
+
+含义：
+
+- 每个上身关节距离复位目标不超过 `2°`，视为到达；
+- 必须连续保持 `0.5 s`；
+- 最多等待 `30 s`；
+- 复位轨迹最大变化速度 `10°/s`。
+
+复位目标仍然是：
+
+```text
+torso = [0.47, -1.12, -1.24, 0.0]
+
+left  = [0.25, 0.0, 0.0, -2.018, 0.0, 0.0, 0.0]
+right = [0.25, 0.0, 0.0, -2.018, 0.0, 0.0, 0.0]
+```
+
+### 3. 关节跳变保护
+
+```bash
+R1PRO_MAX_JOINT_STEP_DEG=8.0
+```
+
+任意一个腰部或双臂关节，相对上一帧成功发送指令变化：
+
+```text
+abs(delta_q) > 8°
+```
+
+将触发最高优先级永久截断：
+
+- 整帧18关节命令拒绝；
+- 底盘清零；
+- 上身实测位置 HOLD；
+- FSM=2；
+- 终止 OCS2；
+- 必须人工重启恢复。
+
+恰好 `8.0°` 允许，超过才截断。
+
+### 4. OCS2重新初始化
+
+```bash
+R1PRO_OCS_REARM_SETTLE_SEC=0.0
+R1PRO_VR_TARGET_READY_DELAY_SEC=0.5
+```
+
+含义：
+
+- OCS2没有固定额外延迟；
+- mode0重新锚定后，VR目标稳定等待 `0.5 s`；
+- 之后仍要等待新 OCS2 session 的第一帧安全指令才能开放实机命令。
+
+### 5. Body水平单轴门控
+
+```bash
+R1PRO_REAL_BODY_HORIZONTAL_GATE_ENABLED=true
+R1PRO_REAL_BODY_GATE_WINDOW_SEC=0.15
+R1PRO_REAL_BODY_GATE_ACTIVATION_M=0.008
+R1PRO_REAL_BODY_GATE_ENTER_RATIO=1.5
+R1PRO_REAL_BODY_GATE_HOLD_RATIO=1.2
+R1PRO_REAL_BODY_GATE_RELEASE_M=0.003
+```
+
+含义：
+
+- 默认开启水平单轴门控；
+- 使用 `0.15 s` 位移窗口；
+- 主方向累计位移达到 `8 mm` 才激活；
+- 主轴相对次轴比例至少 `1.5` 才进入；
+- 已进入时比例不低于 `1.2` 就保持；
+- 位移降到 `3 mm` 以下释放为静止。
+
+门控只处理 BodyTarget 的水平 X/Y输入，不修改手柄和头盔原始姿态映射。
+
+### 6. 底盘近零命令迟滞
+
+```bash
+R1PRO_BASE_RELEASE_LINEAR_MPS=0.04
+R1PRO_BASE_RELEASE_ANGULAR_RPS=0.08
+R1PRO_BASE_RELEASE_DURATION_SEC=0.10
+
+R1PRO_BASE_STOP_LINEAR_MPS=0.02
+R1PRO_BASE_STOP_ANGULAR_RPS=0.04
+R1PRO_BASE_STOP_DURATION_SEC=0.15
+```
+
+底盘从静止释放，需要：
+
+```text
+线速度 ≥ 0.04 m/s
+或
+角速度 ≥ 0.08 rad/s
+```
+
+持续 `0.10 s`。
+
+重新判定停止，需要：
+
+```text
+线速度 ≤ 0.02 m/s
+且
+角速度 ≤ 0.04 rad/s
+```
+
+持续 `0.15 s`。
+
+### 7. Body到base_link补偿
+
+```bash
+R1PRO_COMPENSATE_BODY_TO_BASE=false
+R1PRO_BODY_TO_BASE_X=0.046
+R1PRO_BODY_TO_BASE_Y=0.0
+```
+
+默认不启用约46 mm的几何补偿，因此直接使用：
+
+```text
+/localization/odom_results
+odom → body
+```
+
+作为 OCS2 的 `x/y/yaw`。
+
+如果以后显式启用，才会使用：
+
+```text
+body_to_base_x = 0.046 m
+body_to_base_y = 0.0 m
+```
+
+### 8. 夹爪参数
+
+```bash
+R1PRO_GRIPPER_CLOSED_THRESHOLD=50.0
+R1PRO_GRIPPER_OPEN_THRESHOLD=50.0
+R1PRO_GRIPPER_CLOSED_TARGET=0.0
+R1PRO_GRIPPER_OPEN_TARGET=100.0
+R1PRO_GRIPPER_FEEDBACK_TIMEOUT_SEC=0.25
+R1PRO_GRIPPER_COMMAND_RATE_HZ=30.0
+R1PRO_GRIPPER_COMMAND_TIMEOUT_SEC=3.0
+```
+
+判断和命令：
+
+```text
+反馈 < 50 → 当前闭合
+反馈 > 50 → 当前张开
+
+闭合目标 = 0
+张开目标 = 100
+发布频率 = 30 Hz
+```
+
+反馈超过 `0.25 s` 未更新视为陈旧；单次夹爪动作最多持续 `3 s`。
+
+### 9. 安全历史
+
+```bash
+R1PRO_SAFETY_HISTORY_SEC=10.0
+```
+
+永久截断时保存故障前约10秒的数据，目录为：
+
+```text
+r1pro_vr_real_robot_bridge/logs/safety
+```
+
+### 10. ROS与源码路径
+
+```bash
+ROS_DOMAIN_ID=0
+ROS_LOCALHOST_ONLY=0
+
+R1PRO_WBC_ROOT=
+/home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_21d_three_target_wbc
+
+R1PRO_VR_ISAAC_BRIDGE=
+/home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_isaac_target_bridge
+
+R1PRO_VR_ROS_OVERLAY=
+/home/lixiang/PROJECT/R1PROVRTeleop/r1pro_ros_ws/install/setup.bash
+```
+
+因此ROS2通信不限制在本机，并使用统一真源的21D WBC。
+
+### 11. 启动的四个节点
+
+该命令会启动：
+
+```text
+r1pro_real_bridge.state_adapter
+r1pro_real_bridge.command_adapter
+r1pro_real_bridge.vr_target_bridge
+r1pro_real_bridge.gripper_adapter
+```
+
+它不会启动：
+
+- OCS2控制器；
+- Isaac Sim；
+- localization；
+- Navigation；
+- LiDAR。
+
+OCS2仍需单独运行：
+
+```bash
+./scripts/start_ocs2.sh
+```
+
+### 12. 启动前强制检查的话题
+
+以下话题任意一个没有 publisher，实机桥都会拒绝启动：
+
+```text
+/localization/odom_results
+/hdas/feedback_torso
+/hdas/feedback_arm_left
+/hdas/feedback_arm_right
+/hdas/feedback_gripper_left
+/hdas/feedback_gripper_right
+/hdas/feedback_status_torso
+/hdas/feedback_status_arm_left
+/hdas/feedback_status_arm_right
+```
+
+注意：配置使用 `:=`，所以如果当前终端已经 `export` 了同名变量，环境变量会覆盖上述默认值。新终端直接启动时，才会完整采用这里列出的默认配置。
