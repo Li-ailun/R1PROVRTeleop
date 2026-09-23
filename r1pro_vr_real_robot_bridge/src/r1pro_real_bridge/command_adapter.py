@@ -14,7 +14,8 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, Int32, String
 from teleoperation_msg_ros2.msg import VrPose
 
-from .core import (BaseMotionHysteresis, FreshnessPolicy, HardwareBlockageLatch,
+from .core import (BaseMotionHysteresis, DisconnectButtonController,
+                   FreshnessPolicy, HardwareBlockageLatch,
                    JointStepGuard,
                    MODEL_JOINT_NAMES,
                    OcsRearmGate, RESET_JOINT_POSITIONS, ResetController,
@@ -22,8 +23,10 @@ from .core import (BaseMotionHysteresis, FreshnessPolicy, HardwareBlockageLatch,
                    evaluate_vr_mode,
                    from_topic_hardware_command, positions_in_name_order,
                    mode_transition_requires_rearm, ramp_positions,
+                   reset_command_seed, runtime_stale_requires_stop,
                    select_command_route, split_model_command,
-                   VrHeadMotionTracker)
+                   SafetyArbiter, unsupported_mode_requires_stop,
+                   VrHeadMotionTracker, VrPoseFreezeGuard)
 from .safety_history import SafetyHistoryRecorder
 
 
@@ -103,6 +106,9 @@ class RealCommandAdapter(Node):
         self.last_base_motion_state_at = None
         self.tick = 0
         self.hardware_blockage = HardwareBlockageLatch()
+        self.safety_arbiter = SafetyArbiter()
+        self.disconnect_buttons = DisconnectButtonController()
+        self.vr_pose_freeze_guard = VrPoseFreezeGuard()
         self.vr_head_tracker = VrHeadMotionTracker()
         self.latest_vr_head = None
         self.raw_feedback = {
@@ -120,6 +126,16 @@ class RealCommandAdapter(Node):
         self.gate_pub = self.create_publisher(String, "/r1pro/real/gate_state", 1)
         self.ocs2_emergency_stop_pub = self.create_publisher(
             Bool, "/r1pro/real/ocs2_emergency_stop", FSM_QOS)
+        self.operator_pause_pub = self.create_publisher(
+            Bool, "/r1pro/real/operator_pause", FSM_QOS)
+        self.pause_request_pub = self.create_publisher(
+            String, "/r1pro/real/safety/pause_request", FSM_QOS)
+        self.stop_request_pub = self.create_publisher(
+            String, "/r1pro/real/safety/stop_request", FSM_QOS)
+        self.safety_state_pub = self.create_publisher(
+            String, "/r1pro/real/safety/state", FSM_QOS)
+        self.safety_reason_pub = self.create_publisher(
+            String, "/r1pro/real/safety/reason", FSM_QOS)
         self.base_motion_state_pub = self.create_publisher(
             String, "/r1pro/real/base_motion_state", 1)
         self.fsm_command_pub = self.create_publisher(Int32, "/fsm_command", 10)
@@ -132,6 +148,12 @@ class RealCommandAdapter(Node):
         self.create_subscription(
             Bool, "/r1pro/real/vr_targets_ready", self.targets_ready_cb,
             FSM_QOS)
+        self.create_subscription(
+            String, "/r1pro/real/safety/pause_request",
+            self.pause_request_cb, FSM_QOS)
+        self.create_subscription(
+            String, "/r1pro/real/safety/stop_request",
+            self.stop_request_cb, FSM_QOS)
         for component in ("torso", "arm_left", "arm_right", "chassis"):
             self.create_subscription(
                 FeedbackStatus, f"/hdas/feedback_status_{component}",
@@ -146,6 +168,7 @@ class RealCommandAdapter(Node):
                 lambda msg, name=group: self.raw_feedback_cb(name, msg),
                 qos_profile_sensor_data)
         self.create_timer(1.0 / rate, self.publish_commands)
+        self.publish_safety_status()
 
     def raw_feedback_cb(self, group, message):
         self.raw_feedback[group] = {
@@ -165,21 +188,19 @@ class RealCommandAdapter(Node):
         if self.hardware_blockage.latched and not was_latched:
             event = self.hardware_blockage.event
             descriptions = "|".join(event.descriptions) or "BLOCKAGE_PROTECTION"
-            self.get_logger().fatal(
+            log_message = (
                 "\033[91m[HARDWARE ERROR] PERMANENT HOLD LATCHED: "
                 f"component={event.component} joint={event.joint} "
                 f"error_code={event.error_code} description={descriptions}; "
                 "OCS2 forced to FSM=2, chassis zeroed, measured upper-body hold "
                 "selected. Restart the real bridge only after inspecting and "
                 "clearing the physical/driver fault.\033[0m")
-            dump_path = self.safety_history.dump(asdict(event))
-            self.get_logger().fatal(
-                f"\033[91m[HARDWARE ERROR] Pre-fault history saved: "
-                f"{dump_path}\033[0m")
-            self.publish_hardware_blockage_hold(time.monotonic(), force_fsm=True)
-            stop = Bool()
-            stop.data = True
-            self.ocs2_emergency_stop_pub.publish(stop)
+            reason = (
+                f"hardware_error:{event.component}:{event.joint}:"
+                f"{event.error_code}:{descriptions}")
+            self.request_safety_stop(
+                reason, time.monotonic(), log_message=log_message,
+                event=asdict(event))
             self.get_logger().fatal(
                 "\033[91m[HARDWARE ERROR] OCS2 emergency-stop request "
                 "published; the OCS2 supervisor must terminate its complete "
@@ -244,6 +265,9 @@ class RealCommandAdapter(Node):
     def fsm_cb(self, msg):
         new_state = int(msg.data)
         self.ocs_rearm.observe_fsm(new_state, time.monotonic())
+        if self.safety_arbiter.stopped:
+            self.fsm_state = new_state
+            return
         reset = self.joint_step_guard.update_fsm(new_state, self.latest_measured)
         if reset and new_state == 3:
             self.get_logger().info(
@@ -254,6 +278,45 @@ class RealCommandAdapter(Node):
     def vr_cb(self, msg):
         now = time.monotonic()
         new_mode = int(msg.control_mode)
+        paused, pause_toggled, shutdown_requested = self.disconnect_buttons.update(
+            msg.left_disconnect_pressed, msg.right_disconnect_pressed,
+            enabled=(new_mode == 0))
+        if shutdown_requested and not self.safety_arbiter.stopped:
+            self.request_safety_stop(
+                "operator_ocs_shutdown", now,
+                "\033[91m[OPERATOR STOP] right_disconnect_pressed rising edge: "
+                "OCS2 termination requested; measured upper-body HOLD and zero "
+                "base remain latched until the process is manually restarted.\033[0m")
+        elif pause_toggled and not self.safety_arbiter.stopped:
+            if paused:
+                self.request_safety_pause("left_disconnect", now)
+                self.get_logger().warning(
+                    "\033[93m[OPERATOR PAUSE] left_disconnect_pressed rising edge: "
+                    "OCS2 switched to HOLD; measured upper-body pose and zero base "
+                    "will be published continuously.\033[0m")
+            else:
+                self.request_safety_resume("left_disconnect", now)
+                self.get_logger().info(
+                    "\033[92m[OPERATOR RESUME] second left_disconnect_pressed "
+                    "rising edge: requesting fresh three-target anchors and a fresh "
+                    "OCS2 session before command forwarding resumes.\033[0m")
+        if new_mode != 0 or pause_toggled or self.safety_arbiter.paused:
+            self.vr_pose_freeze_guard.reset()
+        elif not self.safety_arbiter.stopped:
+            head_pose = tuple(msg.head_position) + tuple(msg.head_quaternion)
+            left_pose = tuple(msg.left_position) + tuple(msg.left_quaternion)
+            right_pose = tuple(msg.right_position) + tuple(msg.right_quaternion)
+            freeze = self.vr_pose_freeze_guard.observe(
+                head_pose, left_pose, right_pose)
+            if freeze is not None:
+                pose_text = ", ".join(f"{value:+.9f}" for value in freeze.pose)
+                reason = f"vr_pose_frozen:{freeze.source}"
+                self.request_safety_stop(
+                    reason, now,
+                    "\033[91m[VR TRACKING FAILURE] EXACT ADJACENT-FRAME POSE "
+                    f"FREEZE: source={freeze.source} pose=[{pose_text}] reason={reason}; "
+                    "OCS2 termination requested, measured upper-body HOLD and zero "
+                    "base latched until manual restart.\033[0m")
         try:
             self.latest_vr_head = self.vr_head_tracker.update(
                 msg.head_position, msg.head_quaternion, new_mode)
@@ -262,22 +325,33 @@ class RealCommandAdapter(Node):
                 f"Invalid VR head pose for safety history: {error}",
                 throttle_duration_sec=1.0)
         previous_mode = self.control_mode
-        if mode_transition_requires_rearm(previous_mode, new_mode):
-            self.ocs_rearm.begin(self.fsm_state, now)
-            self.publish_fsm_command(2, now, force=True)
+        if unsupported_mode_requires_stop(
+                self.safety_arbiter.has_run, new_mode):
+            self.request_safety_stop(
+                f"unsupported_vr_mode:{new_mode}", now,
+                "\033[91m[VR MODE SAFETY] Unsupported runtime control mode "
+                f"{new_mode}; permanent OCS2 stop requested.\033[0m")
+        elif new_mode == 2 and previous_mode != 2:
+            self.request_safety_pause("vr_mode_2", now)
+        elif previous_mode == 2 and new_mode == 0:
+            self.request_safety_resume("vr_mode_0", now)
+        elif mode_transition_requires_rearm(previous_mode, new_mode):
+            self.begin_safety_rearm(now)
             self.get_logger().info(
                 f"VR mode transition {previous_mode}->{new_mode}: OCS2 commanded "
                 "to HOLD; a fresh session is required before robot commands reopen")
         mode_rearmed = self.reset_controller.update_mode(new_mode)
         self.control_mode = new_mode
         if mode_rearmed:
+            self.begin_safety_rearm(now)
             self.get_logger().info(
                 "Reset HOLD cleared by nonzero-to-mode0 transition; waiting for "
                 "fresh target handshake and OCS2 session reinitialization")
         if self.reset_controller.update_request(bool(msg.need_reset_to_init), now):
+            self.safety_arbiter.begin_reset()
+            self.publish_safety_status()
             self.ocs_rearm.begin(self.fsm_state, now)
-            self.reset_command = (None if self.latest_measured is None
-                                  else tuple(self.latest_measured))
+            self.reset_command = reset_command_seed(self.latest_measured)
             self.last_reset_command_at = now
             self.publish_fsm_command(2, now, force=True)
             self.get_logger().warning(
@@ -286,7 +360,143 @@ class RealCommandAdapter(Node):
                 f"selected; reset ramp={math.degrees(self.reset_max_speed_rad_s):g} "
                 "deg/s\033[0m")
 
+    def publish_operator_pause(self, paused):
+        msg = Bool()
+        msg.data = bool(paused)
+        self.operator_pause_pub.publish(msg)
+
+    @staticmethod
+    def string_message(value):
+        msg = String()
+        msg.data = str(value)
+        return msg
+
+    def publish_safety_status(self):
+        self.safety_state_pub.publish(
+            self.string_message(self.safety_arbiter.state))
+        self.safety_reason_pub.publish(
+            self.string_message(self.safety_arbiter.reason))
+
+    def request_safety_pause(self, source, now, *, emit_request=True):
+        source = str(source)
+        if emit_request:
+            self.pause_request_pub.publish(
+                self.string_message(f"PAUSE:{source}"))
+        decision = self.safety_arbiter.request_pause(source)
+        self.publish_safety_status()
+        if decision.changed:
+            self.targets_ready = False
+            self.vr_pose_freeze_guard.reset()
+            self.publish_operator_pause(True)
+            self.publish_fsm_command(2, now, force=True)
+            self.publish_measured_hold(now, f"paused:{source}")
+        return decision
+
+    def request_safety_resume(self, source, now, *, emit_request=True):
+        source = str(source)
+        if emit_request:
+            self.pause_request_pub.publish(
+                self.string_message(f"RESUME:{source}"))
+        decision = self.safety_arbiter.request_resume(source)
+        self.publish_safety_status()
+        if decision.changed and decision.state == SafetyArbiter.REARMING:
+            self.apply_rearm_side_effects(now)
+        return decision
+
+    def apply_rearm_side_effects(self, now):
+        self.targets_ready = False
+        self.vr_pose_freeze_guard.reset()
+        self.ocs_rearm.begin(getattr(self, "fsm_state", None), now)
+        self.publish_operator_pause(False)
+        self.publish_fsm_command(2, now, force=True)
+
+    def begin_safety_rearm(self, now):
+        decision = self.safety_arbiter.begin_rearm()
+        self.publish_safety_status()
+        if decision.changed or decision.state == SafetyArbiter.REARMING:
+            self.apply_rearm_side_effects(now)
+        return decision
+
+    def request_safety_stop(self, reason, now, log_message=None, *,
+                            emit_request=True, event=None):
+        reason = str(reason)
+        if emit_request:
+            self.stop_request_pub.publish(self.string_message(reason))
+        decision = self.safety_arbiter.request_stop(reason)
+        self.publish_safety_status()
+        if not decision.entered_stop:
+            return decision
+        self.targets_ready = False
+        self.vr_pose_freeze_guard.reset()
+        self.publish_operator_pause(True)
+        self.publish_fsm_command(2, now, force=True)
+        if hasattr(self, "safety_history"):
+            event_data = ({"reason": reason, "stamp_monotonic": float(now)}
+                          if event is None else event)
+            dump_path = self.safety_history.dump(event_data)
+            self.get_logger().fatal(
+                f"\033[91m[SAFETY STOP] Pre-fault history saved: "
+                f"{dump_path}\033[0m")
+        stop = Bool()
+        stop.data = True
+        self.ocs2_emergency_stop_pub.publish(stop)
+        self.publish_measured_hold(now, self.safety_arbiter.reason)
+        if log_message:
+            self.get_logger().fatal(log_message)
+        return decision
+
+    def pause_request_cb(self, msg):
+        action, separator, source = str(msg.data).partition(":")
+        if not separator or action not in ("PAUSE", "RESUME") or not source:
+            self.get_logger().error(
+                f"Invalid safety pause request: {msg.data!r}")
+            return
+        allowed_sources = (set(SafetyArbiter.RESUME_SOURCE)
+                           if action == "PAUSE"
+                           else set(SafetyArbiter.RESUME_SOURCE.values()))
+        if source not in allowed_sources:
+            self.get_logger().error(
+                f"Unsupported recoverable safety {action.lower()} source: "
+                f"{source!r}")
+            return
+        now = time.monotonic()
+        try:
+            if action == "PAUSE":
+                self.request_safety_pause(source, now, emit_request=False)
+            else:
+                self.request_safety_resume(source, now, emit_request=False)
+        except ValueError as error:
+            self.get_logger().error(
+                f"Rejected safety pause request {msg.data!r}: {error}")
+
+    def stop_request_cb(self, msg):
+        reason = str(msg.data).strip()
+        if not reason:
+            self.get_logger().error("Ignoring empty safety stop request")
+            return
+        self.request_safety_stop(
+            reason, time.monotonic(), emit_request=False)
+
+    def handle_joint_step_violation(self, violation, now):
+        reason = (
+            f"joint_step:{violation.joint_name}:"
+            f"{violation.delta_deg:.3f}deg")
+        log_message = (
+            "\033[91m[JOINT STEP SAFETY] PERMANENT STOP: "
+            f"joint={violation.joint_name} "
+            f"reference={violation.previous:+.6f} rad "
+            f"command={violation.current:+.6f} rad "
+            f"delta={violation.delta_deg:.3f} deg "
+            f"threshold={violation.threshold_deg:.3f} deg reason={reason}; "
+            "complete torso+left+right frame rejected, measured-position HOLD "
+            "and base zero selected. Manual process restart is required.\033[0m")
+        return self.request_safety_stop(
+            reason, now, log_message=log_message)
+
     def targets_ready_cb(self, msg):
+        if self.safety_arbiter.stopped:
+            self.targets_ready = False
+            return
         was_ready = self.targets_ready
         self.targets_ready = bool(msg.data)
         if self.targets_ready and not was_ready:
@@ -334,13 +544,13 @@ class RealCommandAdapter(Node):
         self.base_pub.publish(msg)
         self.last_sent_base = [0.0, 0.0, 0.0]
 
-    def publish_hardware_blockage_hold(self, now, force_fsm=False):
+    def publish_measured_hold(self, now, reason, force_fsm=False):
         if force_fsm or self.fsm_state != 2:
             self.publish_fsm_command(2, now, force=force_fsm)
         status = String()
-        status.data = "HOLD:hardware_error_latched"
+        status.data = f"HOLD:{reason}"
         self.gate_pub.publish(status)
-        self.last_gate = ("HOLD", "hardware_error_latched")
+        self.last_gate = ("HOLD", reason)
         if self.dry_run:
             return
         if self.latest_measured is not None:
@@ -369,12 +579,28 @@ class RealCommandAdapter(Node):
     def publish_commands(self):
         now = time.monotonic()
         self.record_safety_snapshot(now)
-        if self.hardware_blockage.latched:
-            self.publish_hardware_blockage_hold(now)
+        if self.safety_arbiter.stopped:
+            self.publish_measured_hold(
+                now, self.safety_arbiter.reason)
+            return
+        if self.safety_arbiter.paused:
+            self.publish_measured_hold(
+                now, f"paused:{self.safety_arbiter.reason}")
             return
         gate = evaluate_gate(now, self.state_stamps, self.command_stamps,
                              self.fsm_state, self.motion_enabled, self.policy)
+        if runtime_stale_requires_stop(
+                self.safety_arbiter.has_run,
+                self.safety_arbiter.state,
+                gate.reason):
+            self.request_safety_stop(
+                gate.reason, now,
+                "\033[91m[FRESHNESS SAFETY] Runtime data became stale: "
+                f"{gate.reason}; permanent OCS2 stop requested.\033[0m")
+            self.publish_measured_hold(now, self.safety_arbiter.reason)
+            return
         previous_reset_state = self.reset_controller.state
+        self.reset_controller.update_time(now)
         if self.latest_measured is not None:
             self.reset_controller.update_progress(self.latest_measured, now)
         # Do not open after a fixed delay: while commands are blocked OCS2 can
@@ -397,6 +623,10 @@ class RealCommandAdapter(Node):
             initial_violation = self.joint_step_guard.preview(
                 self.latest_command, MODEL_JOINT_NAMES)
             initial_command_safe = initial_violation is None
+        if initial_violation is not None:
+            self.handle_joint_step_violation(initial_violation, now)
+            self.publish_measured_hold(now, self.safety_arbiter.reason)
+            return
         ocs_rearmed = self.ocs_rearm.update(
             now, initial_command_safe=initial_command_safe)
         if ocs_rearmed:
@@ -405,6 +635,8 @@ class RealCommandAdapter(Node):
             self.get_logger().info(
                 "\033[92m[RESET] First fresh OCS2 command is within the joint-step "
                 "limit; reference reinitialized and command gate may open\033[0m")
+            self.safety_arbiter.mark_running()
+            self.publish_safety_status()
         if self.reset_controller.state != previous_reset_state:
             if self.reset_controller.state == "COMPLETE":
                 self.get_logger().info(
@@ -416,7 +648,13 @@ class RealCommandAdapter(Node):
                 self.get_logger().error(
                     "\033[91m[RESET] TIMEOUT after "
                     f"{self.reset_controller.timeout_sec:g} seconds; commands remain "
-                    "blocked until mode leaves 0 and re-enters mode0\033[0m")
+                    "permanently stopped until manual restart\033[0m")
+                self.request_safety_stop(
+                    "reset_timeout", now,
+                    "\033[91m[RESET SAFETY] Reset trajectory timed out; permanent "
+                    "OCS2 stop requested.\033[0m")
+                self.publish_measured_hold(now, self.safety_arbiter.reason)
+                return
 
         reset_active = self.reset_controller.state == "RESETTING"
         desired_fsm = self.ocs_rearm.desired_fsm(self.targets_ready, reset_active)
@@ -465,16 +703,9 @@ class RealCommandAdapter(Node):
             gate_state, gate_reason = decision.state, decision.reason
             if decision.violation is not None and not was_latched:
                 violation = decision.violation
-                self.get_logger().error(
-                    "\033[91m[JOINT STEP SAFETY] LATCHED HOLD: "
-                    f"joint={violation.joint_name} "
-                    f"reference={violation.previous:+.6f} rad "
-                    f"command={violation.current:+.6f} rad "
-                    f"delta={violation.delta_deg:.3f} deg "
-                    f"threshold={violation.threshold_deg:.3f} deg "
-                    f"reason={decision.reason}; complete torso+left+right frame "
-                    "rejected, measured-position HOLD selected, base zero selected. "
-                    "Leave FSM=3 and re-enter FSM=3 to reinitialize.\033[0m")
+                self.handle_joint_step_violation(violation, now)
+                gate_state = "HOLD"
+                gate_reason = self.safety_arbiter.reason
         current_gate = (gate_state, gate_reason)
         if current_gate != self.last_gate:
             self.get_logger().warning(
@@ -493,7 +724,10 @@ class RealCommandAdapter(Node):
 
         if command_route == "RESET":
             if self.reset_command is None:
-                self.reset_command = tuple(self.latest_measured)
+                self.reset_command = reset_command_seed(self.latest_measured)
+                if self.reset_command is None:
+                    self.publish_zero_base()
+                    return
                 self.last_reset_command_at = now
             dt = max(1.0e-4, now - self.last_reset_command_at)
             self.reset_command = ramp_positions(

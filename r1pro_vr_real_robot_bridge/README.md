@@ -58,16 +58,16 @@ mode-0 re-entry, and target settling reset its window and accumulated output.
 
 If any torso or arm desired joint changes by more than this limit relative to
 the last accepted frame, the complete upper-body frame is rejected, the base
-command is forced to zero, and the command adapter latches in `HOLD`. The
-terminal prints a red `JOINT STEP SAFETY` error containing the joint and both
-angles. The monitor also renders joint-step HOLD status in red. Repeated FSM 3
-messages do not clear the latch. Recovery requires leaving FSM 3 and then
-entering FSM 3 again; only on re-entry is the guard reinitialized from the
-latest measured 18-joint pose.
+command is forced to zero, and the unified safety arbiter enters the permanent
+`STOPPED_LATCHED` state. The terminal prints a red `JOINT STEP SAFETY` error
+containing the joint and both angles, and the OCS2 supervisor terminates its
+private process group. FSM transitions and safe later frames cannot clear this
+stop; recovery requires a deliberate bridge and OCS2 process restart.
 
-Only VR `control_mode=0` may forward OCS2 commands to the robot. In mode 2
-(and every other nonzero or unavailable mode), upper-body OCS2 commands are
-not published and the adapter continuously publishes zero chassis velocity.
+Only VR `control_mode=0` may forward OCS2 commands to the robot. Mode 2 is one
+of exactly two recoverable pause sources and continuously selects measured
+upper-body HOLD plus zero chassis velocity. An unavailable mode during startup
+waits safely; an unsupported runtime mode is a permanent safety stop.
 On each transition into mode 0, the VR bridge first publishes all three
 measured poses as targets and holds them there for 0.5 seconds. Only then does
 the transient-local `/r1pro/real/vr_targets_ready` handshake open the command
@@ -91,9 +91,10 @@ right = [0.25, 0, 0, -2.018, 0, 0, 0]
 ```
 
 During reset, OCS2 commands remain blocked and chassis velocity is zero. A
-high level held over several VR frames does not retrigger. After completion or
-timeout, commands remain blocked until the VR mode leaves 0 and then re-enters
-mode 0. After the three targets settle, the adapter commands a new FSM=3 OCS2
+high level held over several VR frames does not retrigger. After successful
+completion, commands remain blocked until the VR mode leaves 0 and then
+re-enters mode 0. A reset timeout is a permanent safety stop requiring manual
+restart. After the three targets settle, the adapter commands a new FSM=3 OCS2
 session and waits for its first fresh command frame. The gate opens immediately
 only when all 18 joints in that frame are within the configured 8-degree limit
 of the latest measured state. Unsafe startup frames remain blocked without
@@ -305,6 +306,67 @@ ROS processes. The real bridge stays alive and continues the measured-position
 hold and exact-zero chassis command. No later status frame, VR mode transition,
 or FSM=3 message can clear the latch; inspect and clear the physical/driver
 fault, then restart both the real bridge and OCS2 deliberately.
+
+### Unified pause and permanent-stop arbiter
+
+All safety detectors feed exactly two reliable transient-local request topics:
+
+```text
+/r1pro/real/safety/pause_request
+/r1pro/real/safety/stop_request
+```
+
+Only `left_disconnect` and `vr_mode_2` are recoverable pauses. Their matching
+resume events enter `REARMING`, recapture all three targets, request a fresh
+OCS2 session, and reopen forwarding only after the first safe fresh policy.
+Right disconnect, exact VR pose freeze, every nonzero HDAS error, runtime
+state/command staleness, unsupported runtime mode, and every joint step over
+the configured 8-degree threshold enter `STOPPED_LATCHED`. The first stop
+reason is immutable and only a manual process restart recovers it.
+
+The command adapter is the sole owner of FSM/HOLD/zero-base/termination side
+effects. Detectors submit reasons; they do not independently stop the robot.
+Monitor-visible state is published on:
+
+```text
+/r1pro/real/safety/state
+/r1pro/real/safety/reason
+```
+
+### Mode-0 disconnect-button safety controls
+
+The disconnect buttons are edge-triggered safety controls while VR is in
+mode 0; holding a button does not repeat its action:
+
+- A `left_disconnect_pressed: false -> true` edge toggles pause and resume.
+  Pause forces OCS2 to FSM 2, freezes all three targets, sends exact-zero base
+  velocity, and continuously sends the latest measured torso/arm positions as
+  HOLD commands. The next left rising edge requests resume: the three targets
+  are re-anchored from current VR and robot poses, target settling runs again,
+  and only a fresh safe OCS2 session can reopen real command forwarding.
+- A `right_disconnect_pressed: false -> true` edge latches an OCS2 termination
+  request through `/r1pro/real/ocs2_emergency_stop=true`. The bridge continues
+  measured upper-body HOLD and zero-base output; recovery requires a deliberate
+  process restart after the operator checks safety.
+
+The target bridge receives transient-local `/r1pro/real/operator_pause` state.
+Disconnect buttons no longer freeze only the corresponding hand target; the
+pause/resume action is atomic for the complete 21D controller.
+
+### Exact VR tracking-freeze termination
+
+During active mode 0 (excluding an intentional operator pause), the command
+adapter compares each incoming 7D head, left-controller, and right-controller
+pose with the same source in the immediately preceding `/vr_pose` frame. The
+comparison is exact: there is no epsilon, timeout, or repeated-frame counter.
+If any one complete pose is bit-for-value identical, the bridge permanently
+latches `HOLD:vr_pose_frozen:<source>`, requests FSM 2, freezes target output,
+publishes measured upper-body HOLD plus exact-zero base commands, and sends the
+same OCS2 process-group termination request used by hardware faults and the
+right disconnect button. The red terminal message includes the frozen source
+and all seven pose values. Leaving mode 0, entering operator pause, or resuming
+clears only the comparison history; a triggered shutdown latch still requires
+a manual process restart.
 
 The adapter continuously keeps the preceding 10 seconds of state in memory.
 At the blockage edge it writes one immutable JSONL incident file under:

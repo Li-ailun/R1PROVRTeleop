@@ -125,6 +125,7 @@ class RealVrTargetBridge(Node):
         self.ready_delay = TargetReadyDelay(
             float(self.get_parameter("target_ready_delay_sec").value))
         self.targets_ready = False
+        self.operator_paused = False
         self.body_horizontal_gate = RealBodyHorizontalGate(
             enabled=bool(self.get_parameter(
                 "body_horizontal_gate_enabled").value),
@@ -149,6 +150,9 @@ class RealVrTargetBridge(Node):
                 PoseStamped, f"/{side}_current_pose",
                 lambda msg, name=side: self.current_cb(name, msg), 10)
         self.create_subscription(VrPose, "/vr_pose", self.vr_cb, 10)
+        self.create_subscription(
+            Bool, "/r1pro/real/operator_pause", self.operator_pause_cb,
+            READY_QOS)
         self.create_timer(1.0 / float(self.get_parameter("target_rate_hz").value),
                           self.publish_targets)
         self.publish_ready(False)
@@ -176,6 +180,23 @@ class RealVrTargetBridge(Node):
             "left_disconnect": bool(msg.left_disconnect_pressed),
             "right_disconnect": bool(msg.right_disconnect_pressed),
         }
+
+    def operator_pause_cb(self, msg):
+        paused = bool(msg.data)
+        if paused == self.operator_paused:
+            return
+        self.operator_paused = paused
+        self.vr_anchor = None
+        self.body_horizontal_gate.reset(None)
+        self.ready_delay.reset()
+        self.publish_ready(False)
+        if paused:
+            self.get_logger().warning(
+                "Operator pause active: three-target publication frozen")
+        else:
+            self.get_logger().info(
+                "Operator resume requested: next mode-0 cycle will re-anchor all "
+                "three targets and repeat target settling")
 
     def mapped_pose(self, side, current):
         p0, q0 = self.vr_anchor[side]
@@ -245,6 +266,9 @@ class RealVrTargetBridge(Node):
     def publish_targets(self):
         if self.latest_vr is None or not all(self.current.values()):
             return
+        if self.operator_paused:
+            self.publish_ready(False)
+            return
         vr = vr_math.VrTargetBridge.vr_poses(self.latest_vr)
         if vr is None:
             return
@@ -286,10 +310,6 @@ class RealVrTargetBridge(Node):
                 "VR targets ready after anchor settling; mode 0 command gate may open")
             return
         for side in self.current:
-            if side == "left" and self.latest_vr["left_disconnect"]:
-                continue
-            if side == "right" and self.latest_vr["right_disconnect"]:
-                continue
             value = self.mapped_pose(side, vr[side])
             self.publish_pose(side, value)
 

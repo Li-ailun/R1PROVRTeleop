@@ -11,6 +11,15 @@ grep -Fq '/hdas/feedback_status_' \
   "$ROOT/src/r1pro_real_bridge/monitor.py"
 grep -Fq '/hdas/feedback_arm_temp_' \
   "$ROOT/src/r1pro_real_bridge/monitor.py"
+grep -Fq '/r1pro/real/safety/state' \
+  "$ROOT/src/r1pro_real_bridge/monitor.py"
+grep -Fq '/r1pro/real/safety/reason' \
+  "$ROOT/src/r1pro_real_bridge/monitor.py"
+grep -Fq '/r1pro/real/safety/pause_request' \
+  "$ROOT/src/r1pro_real_bridge/monitor.py"
+grep -Fq '/r1pro/real/safety/stop_request' \
+  "$ROOT/src/r1pro_real_bridge/monitor.py"
+grep -Fq '[SAFETY]' "$ROOT/src/r1pro_real_bridge/monitor.py"
 grep -Fq 'STALL_SUSPECTED' "$ROOT/README.md"
 grep -Fq 'monitor-only' "$ROOT/README.md"
 

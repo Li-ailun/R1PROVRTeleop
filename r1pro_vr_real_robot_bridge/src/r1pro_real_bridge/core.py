@@ -276,11 +276,9 @@ class ResetController:
         if self.state != "RESETTING":
             return self.state
         values = _finite_vector("reset measured state", measured, 18)
-        now = float(now)
-        if now - self.started_at >= self.timeout_sec:
-            self.state = "TIMEOUT"
-            self.stable_since = None
+        if self.update_time(now) == "TIMEOUT":
             return self.state
+        now = float(now)
         within = all(abs(current - target) <= self.tolerance_rad
                      for current, target in zip(values, RESET_JOINT_POSITIONS))
         if not within:
@@ -292,6 +290,36 @@ class ResetController:
             self.state = "COMPLETE"
         return self.state
 
+    def update_time(self, now: float) -> str:
+        """Advance the reset timeout even when joint feedback is unavailable."""
+        if self.state != "RESETTING":
+            return self.state
+        now = float(now)
+        if now - self.started_at >= self.timeout_sec:
+            self.state = "TIMEOUT"
+            self.stable_since = None
+        return self.state
+
+
+def reset_command_seed(measured):
+    """Return a validated reset ramp seed, or wait when feedback is absent."""
+    if measured is None:
+        return None
+    return _finite_vector("reset measured state", measured, 18)
+
+
+def runtime_stale_requires_stop(has_run: bool, safety_state: str,
+                                gate_reason: str) -> bool:
+    """Classify freshness loss as fatal only after commissioning completed."""
+    stale = str(gate_reason).startswith(("stale_state:", "stale_command:"))
+    intentional_hold = str(safety_state) in ("PAUSED", "RESETTING")
+    return bool(has_run) and stale and not intentional_hold
+
+
+def unsupported_mode_requires_stop(has_run: bool, control_mode: int) -> bool:
+    """Unknown modes are fatal at runtime but only block during startup."""
+    return bool(has_run) and int(control_mode) not in (0, 2)
+
 
 class TargetReadyDelay:
     """Require a fresh mode-0 anchor to settle before opening commands."""
@@ -300,6 +328,11 @@ class TargetReadyDelay:
         self.delay_sec = float(delay_sec)
         if not math.isfinite(self.delay_sec) or self.delay_sec < 0.0:
             raise ValueError("target ready delay must be finite and nonnegative")
+        self.mode = None
+        self.mode0_since = None
+
+    def reset(self):
+        """Forget the prior mode-0 session and require a new settle period."""
         self.mode = None
         self.mode0_since = None
 
@@ -315,6 +348,169 @@ class TargetReadyDelay:
         ready = (mode == 0 and self.mode0_since is not None
                  and now - self.mode0_since >= self.delay_sec)
         return entered_mode0, ready
+
+
+class DisconnectButtonController:
+    """Edge-triggered operator pause toggle and one-shot shutdown request.
+
+    The right button has priority if both rising edges arrive in one VR frame.
+    Return value is ``(paused, pause_toggled, shutdown_requested)``.
+    """
+
+    def __init__(self):
+        self.paused = False
+        self.previous_left = False
+        self.previous_right = False
+
+    def update(self, left_pressed: bool, right_pressed: bool, *, enabled=True):
+        left_pressed = bool(left_pressed)
+        right_pressed = bool(right_pressed)
+        left_rising = left_pressed and not self.previous_left
+        right_rising = right_pressed and not self.previous_right
+        self.previous_left = left_pressed
+        self.previous_right = right_pressed
+        if not enabled:
+            return self.paused, False, False
+        if right_rising:
+            return self.paused, False, True
+        if left_rising:
+            self.paused = not self.paused
+            return self.paused, True, False
+        return self.paused, False, False
+
+
+@dataclass(frozen=True)
+class VrPoseFreezeEvent:
+    source: str
+    pose: tuple[float, ...]
+
+
+class VrPoseFreezeGuard:
+    """Detect an exactly repeated HMD or controller pose in adjacent frames."""
+
+    SOURCES = ("head", "left_controller", "right_controller")
+
+    def __init__(self):
+        self.previous = None
+
+    def reset(self):
+        self.previous = None
+
+    def observe(self, head, left, right):
+        current = tuple(tuple(float(value) for value in pose)
+                        for pose in (head, left, right))
+        if any(len(pose) != 7 for pose in current):
+            raise ValueError("VR freeze guard expects three 7D poses")
+        previous = self.previous
+        self.previous = current
+        if previous is None:
+            return None
+        for source, old_pose, new_pose in zip(self.SOURCES, previous, current):
+            if new_pose == old_pose:
+                return VrPoseFreezeEvent(source, new_pose)
+        return None
+
+
+@dataclass(frozen=True)
+class SafetyDecision:
+    state: str
+    reason: str
+    changed: bool = False
+    entered_stop: bool = False
+
+
+class SafetyArbiter:
+    """Single owner for recoverable pauses and restart-only stops."""
+
+    STARTING = "STARTING"
+    RUNNING = "RUNNING"
+    PAUSED = "PAUSED"
+    REARMING = "REARMING"
+    RESETTING = "RESETTING"
+    STOPPED = "STOPPED_LATCHED"
+
+    RESUME_SOURCE = {
+        "left_disconnect": "left_disconnect",
+        "vr_mode_2": "vr_mode_0",
+    }
+
+    def __init__(self):
+        self.state = self.STARTING
+        self.reason = "startup"
+        self.pause_source = None
+        self.has_run = False
+
+    @property
+    def stopped(self):
+        return self.state == self.STOPPED
+
+    @property
+    def paused(self):
+        return self.state == self.PAUSED
+
+    def _decision(self, old_state, *, entered_stop=False):
+        return SafetyDecision(
+            self.state, self.reason, self.state != old_state, entered_stop)
+
+    def mark_running(self):
+        old_state = self.state
+        if not self.stopped:
+            self.state = self.RUNNING
+            self.reason = "ready"
+            self.pause_source = None
+            self.has_run = True
+        return self._decision(old_state)
+
+    def begin_rearm(self):
+        old_state = self.state
+        if not self.stopped:
+            self.state = self.REARMING
+            self.reason = "fresh_session_required"
+            self.pause_source = None
+        return self._decision(old_state)
+
+    def begin_reset(self):
+        old_state = self.state
+        if not self.stopped:
+            self.state = self.RESETTING
+            self.reason = "reset"
+            self.pause_source = None
+        return self._decision(old_state)
+
+    def request_pause(self, source):
+        old_state = self.state
+        source = str(source)
+        if self.stopped:
+            return self._decision(old_state)
+        if source not in self.RESUME_SOURCE:
+            raise ValueError(f"unsupported recoverable pause source: {source}")
+        if self.state == self.RESETTING:
+            return self._decision(old_state)
+        if self.paused:
+            return self._decision(old_state)
+        self.state = self.PAUSED
+        self.reason = source
+        self.pause_source = source
+        return self._decision(old_state)
+
+    def request_resume(self, source):
+        old_state = self.state
+        source = str(source)
+        if self.stopped or not self.paused:
+            return self._decision(old_state)
+        expected = self.RESUME_SOURCE[self.pause_source]
+        if source != expected:
+            return self._decision(old_state)
+        return self.begin_rearm()
+
+    def request_stop(self, reason):
+        old_state = self.state
+        if self.stopped:
+            return self._decision(old_state)
+        self.state = self.STOPPED
+        self.reason = str(reason)
+        self.pause_source = None
+        return self._decision(old_state, entered_stop=True)
 
 
 class BaseMotionHysteresis:

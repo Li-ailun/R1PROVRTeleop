@@ -8,7 +8,7 @@ import rclpy
 from geometry_msgs.msg import Pose, PoseStamped, Twist, TwistStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, Int32, String
 from teleoperation_msg_ros2.msg import VrPose
@@ -20,6 +20,7 @@ from .core import (MODEL_JOINT_NAMES, VrHeadMotionTracker,
 TORSO_NAMES = tuple(f"torso_joint{i}" for i in range(1, 5))
 LEFT_NAMES = tuple(f"left_joint{i}" for i in range(1, 8))
 RIGHT_NAMES = tuple(f"right_joint{i}" for i in range(1, 8))
+SAFETY_QOS = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
 def canonical_joint_name(name):
@@ -261,6 +262,14 @@ class Monitor(Node):
                                  lambda m: self.store("body_gate", m), 10)
         self.create_subscription(String, "/r1pro/real/gate_state",
                                  lambda m: self.store("gate", m), 10)
+        for key, topic in (
+                ("safety_state", "/r1pro/real/safety/state"),
+                ("safety_reason", "/r1pro/real/safety/reason"),
+                ("pause_request", "/r1pro/real/safety/pause_request"),
+                ("stop_request", "/r1pro/real/safety/stop_request")):
+            self.create_subscription(
+                String, topic, lambda m, name=key: self.store(name, m),
+                SAFETY_QOS)
         self.create_subscription(Bool, "/r1pro/real/vr_targets_ready",
                                  lambda m: self.store("targets_ready", m), 10)
         self.create_subscription(String, "/r1pro/real/gripper_state",
@@ -438,6 +447,22 @@ class Monitor(Node):
               f"torso={torso} EE({' '.join(errors)}) {body_orientation}", flush=True)
         body_gate = getattr(self.values.get("body_gate"), "data", "--")
         print(f"[BODY_GATE] {body_gate}/{self.age('body_gate', now)}", flush=True)
+        safety_state = getattr(
+            self.values.get("safety_state"), "data", "--")
+        safety_reason = getattr(
+            self.values.get("safety_reason"), "data", "--")
+        pause_request = getattr(
+            self.values.get("pause_request"), "data", "--")
+        stop_request = getattr(
+            self.values.get("stop_request"), "data", "--")
+        safety_text = (
+            f"[SAFETY] state={safety_state} reason={safety_reason} "
+            f"pause_request={pause_request} stop_request={stop_request}")
+        if safety_state == "STOPPED_LATCHED":
+            safety_text = f"\033[91m{safety_text}\033[0m"
+        elif safety_state in ("PAUSED", "REARMING", "RESETTING"):
+            safety_text = f"\033[93m{safety_text}\033[0m"
+        print(safety_text, flush=True)
         raw_values = None if raw is None else (
             raw.linear.x, raw.linear.y, raw.angular.z)
         sent_values = None if cmd is None else (

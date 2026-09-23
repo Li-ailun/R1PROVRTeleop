@@ -76,19 +76,6 @@ ros2 launch localization_app localization.py \
 
 
 
-测试dry-run：
-cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
-
-# 终端1
-./scripts/start_real_bridge.sh
-
-# 终端2
-./scripts/start_ocs2.sh
-
-# 终端3，可选
-./scripts/monitor.sh
-
-
 
 ######################
 正式启用实机运动时，用下面三个终端。

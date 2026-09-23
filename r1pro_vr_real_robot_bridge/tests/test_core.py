@@ -10,6 +10,9 @@ from r1pro_real_bridge.core import (
     JointStepGuard,
     ResetController,
     BaseMotionHysteresis,
+    DisconnectButtonController,
+    VrPoseFreezeGuard,
+    SafetyArbiter,
     TargetReadyDelay,
     OcsRearmGate,
     RESET_JOINT_POSITIONS,
@@ -28,6 +31,9 @@ from r1pro_real_bridge.core import (
     yaw_from_quaternion,
     HardwareBlockageLatch,
     VrHeadMotionTracker,
+    reset_command_seed,
+    runtime_stale_requires_stop,
+    unsupported_mode_requires_stop,
 )
 from r1pro_real_bridge.sequential_launch import (
     REAL_STARTUP_SETTLE_SECONDS,
@@ -306,6 +312,16 @@ class ResetControllerTests(unittest.TestCase):
         self.assertEqual(self.reset.update_progress(far, 24.99), "RESETTING")
         self.assertEqual(self.reset.update_progress(far, 25.0), "TIMEOUT")
 
+    def test_timeout_advances_without_a_measured_joint_sample(self):
+        self.reset.update_request(True, 10.0)
+        self.assertEqual(self.reset.update_time(24.99), "RESETTING")
+        self.assertEqual(self.reset.update_time(25.0), "TIMEOUT")
+
+    def test_reset_seed_waits_for_measurement_instead_of_crashing(self):
+        self.assertIsNone(reset_command_seed(None))
+        measured = tuple(float(index) for index in range(18))
+        self.assertEqual(reset_command_seed(measured), measured)
+
     def test_new_reset_requires_request_to_return_false(self):
         self.reset.update_request(True, 0.0)
         self.reset.update_progress(RESET_JOINT_POSITIONS, 0.1)
@@ -343,6 +359,26 @@ class ResetControllerTests(unittest.TestCase):
             select_command_route(0, False, "RESETTING", True, True), "RESET")
 
 
+class RuntimeSafetyClassificationTests(unittest.TestCase):
+    def test_rearming_stale_data_stops_after_system_has_run(self):
+        self.assertTrue(runtime_stale_requires_stop(
+            True, "REARMING", "stale_state:odom"))
+
+    def test_startup_and_intentional_pause_do_not_turn_stale_into_stop(self):
+        self.assertFalse(runtime_stale_requires_stop(
+            False, "STARTING", "stale_state:odom"))
+        self.assertFalse(runtime_stale_requires_stop(
+            True, "PAUSED", "stale_command:joints"))
+        self.assertFalse(runtime_stale_requires_stop(
+            True, "RESETTING", "stale_state:torso"))
+
+    def test_unsupported_mode_only_stops_after_first_successful_run(self):
+        self.assertFalse(unsupported_mode_requires_stop(False, 1))
+        self.assertTrue(unsupported_mode_requires_stop(True, 1))
+        self.assertFalse(unsupported_mode_requires_stop(True, 0))
+        self.assertFalse(unsupported_mode_requires_stop(True, 2))
+
+
 class TargetReadyDelayTests(unittest.TestCase):
     def test_mode_zero_requires_stable_delay_before_ready(self):
         gate = TargetReadyDelay(0.5)
@@ -357,6 +393,139 @@ class TargetReadyDelayTests(unittest.TestCase):
         gate.update(0, 1.5)
         self.assertEqual(gate.update(2, 1.51), (False, False))
         self.assertEqual(gate.update(0, 2.0), (True, False))
+
+    def test_reset_requires_a_fresh_mode_zero_settle(self):
+        gate = TargetReadyDelay(0.5)
+        gate.update(0, 1.0)
+        self.assertEqual(gate.update(0, 1.5), (False, True))
+        gate.reset()
+        self.assertEqual(gate.update(0, 2.0), (True, False))
+        self.assertEqual(gate.update(0, 2.5), (False, True))
+
+
+class DisconnectButtonControllerTests(unittest.TestCase):
+    def test_left_rising_edges_toggle_pause_and_resume(self):
+        buttons = DisconnectButtonController()
+        self.assertEqual(buttons.update(False, False), (False, False, False))
+        self.assertEqual(buttons.update(True, False), (True, True, False))
+        self.assertEqual(buttons.update(True, False), (True, False, False))
+        self.assertEqual(buttons.update(False, False), (True, False, False))
+        self.assertEqual(buttons.update(True, False), (False, True, False))
+
+    def test_right_rising_edge_requests_shutdown_once(self):
+        buttons = DisconnectButtonController()
+        buttons.update(False, False)
+        self.assertEqual(buttons.update(False, True), (False, False, True))
+        self.assertEqual(buttons.update(False, True), (False, False, False))
+
+    def test_right_has_priority_when_both_buttons_rise(self):
+        buttons = DisconnectButtonController()
+        buttons.update(False, False)
+        self.assertEqual(buttons.update(True, True), (False, False, True))
+
+    def test_edges_outside_mode_zero_are_observed_but_ignored(self):
+        buttons = DisconnectButtonController()
+        self.assertEqual(
+            buttons.update(True, True, enabled=False), (False, False, False))
+        self.assertEqual(buttons.update(True, True), (False, False, False))
+        buttons.update(False, False, enabled=False)
+        self.assertEqual(buttons.update(True, False), (True, True, False))
+
+
+class VrPoseFreezeGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.guard = VrPoseFreezeGuard()
+        self.head = (0.1, 0.2, 0.3, 0.0, 0.0, 0.0, 1.0)
+        self.left = (1.1, 1.2, 1.3, 0.1, 0.2, 0.3, 0.9)
+        self.right = (2.1, 2.2, 2.3, 0.2, 0.3, 0.4, 0.8)
+
+    def test_first_frame_only_initializes_reference(self):
+        self.assertIsNone(self.guard.observe(self.head, self.left, self.right))
+
+    def test_exactly_unchanged_head_triggers(self):
+        self.guard.observe(self.head, self.left, self.right)
+        changed_left = (1.100001,) + self.left[1:]
+        changed_right = (2.100001,) + self.right[1:]
+        event = self.guard.observe(self.head, changed_left, changed_right)
+        self.assertEqual(event.source, "head")
+        self.assertEqual(event.pose, self.head)
+
+    def test_exactly_unchanged_left_or_right_triggers(self):
+        self.guard.observe(self.head, self.left, self.right)
+        changed_head = (0.100001,) + self.head[1:]
+        changed_right = (2.100001,) + self.right[1:]
+        self.assertEqual(
+            self.guard.observe(changed_head, self.left, changed_right).source,
+            "left_controller")
+        self.guard.reset()
+        self.guard.observe(self.head, self.left, self.right)
+        changed_left = (1.100001,) + self.left[1:]
+        self.assertEqual(
+            self.guard.observe(changed_head, changed_left, self.right).source,
+            "right_controller")
+
+    def test_any_float_change_prevents_trigger(self):
+        self.guard.observe(self.head, self.left, self.right)
+        self.assertIsNone(self.guard.observe(
+            (0.100001,) + self.head[1:],
+            (1.100001,) + self.left[1:],
+            (2.100001,) + self.right[1:]))
+
+    def test_reset_forgets_previous_frame(self):
+        self.guard.observe(self.head, self.left, self.right)
+        self.guard.reset()
+        self.assertIsNone(self.guard.observe(self.head, self.left, self.right))
+
+
+class SafetyArbiterTests(unittest.TestCase):
+    def test_left_pause_resumes_only_to_rearming(self):
+        arbiter = SafetyArbiter()
+        arbiter.mark_running()
+        self.assertEqual(
+            arbiter.request_pause("left_disconnect").state, "PAUSED")
+        decision = arbiter.request_resume("left_disconnect")
+        self.assertEqual(decision.state, "REARMING")
+        self.assertEqual(arbiter.state, "REARMING")
+
+    def test_mode_two_requires_mode_zero_resume(self):
+        arbiter = SafetyArbiter()
+        arbiter.mark_running()
+        arbiter.request_pause("vr_mode_2")
+        arbiter.request_pause("left_disconnect")
+        self.assertEqual(arbiter.reason, "vr_mode_2")
+        self.assertEqual(
+            arbiter.request_resume("left_disconnect").state, "PAUSED")
+        self.assertEqual(
+            arbiter.request_resume("vr_mode_0").state, "REARMING")
+
+    def test_stop_is_permanent_and_preserves_first_reason(self):
+        arbiter = SafetyArbiter()
+        arbiter.mark_running()
+        first = arbiter.request_stop("joint_step:left_joint1")
+        second = arbiter.request_stop("hardware_error:torso:w1")
+        self.assertTrue(first.entered_stop)
+        self.assertFalse(second.entered_stop)
+        self.assertEqual(arbiter.reason, "joint_step:left_joint1")
+        self.assertEqual(
+            arbiter.request_resume("left_disconnect").state,
+            "STOPPED_LATCHED")
+        self.assertEqual(arbiter.mark_running().state, "STOPPED_LATCHED")
+
+    def test_stop_overrides_paused_and_rearming(self):
+        arbiter = SafetyArbiter()
+        arbiter.mark_running()
+        arbiter.request_pause("left_disconnect")
+        self.assertTrue(arbiter.request_stop("fault").entered_stop)
+        self.assertEqual(arbiter.state, "STOPPED_LATCHED")
+
+    def test_normal_workflow_states_are_not_stops(self):
+        arbiter = SafetyArbiter()
+        self.assertEqual(arbiter.state, "STARTING")
+        self.assertEqual(arbiter.begin_reset().state, "RESETTING")
+        self.assertEqual(
+            arbiter.request_pause("vr_mode_2").state, "RESETTING")
+        self.assertFalse(arbiter.stopped)
+        self.assertEqual(arbiter.begin_rearm().state, "REARMING")
 
 
 class BaseMotionHysteresisTests(unittest.TestCase):

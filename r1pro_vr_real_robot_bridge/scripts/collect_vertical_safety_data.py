@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 
+# cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
+# source ./scripts/source_env.sh
+#python3 scripts/collect_vertical_safety_data.py
+
+
 import argparse
 import csv
 import math
@@ -229,15 +234,7 @@ class VerticalSafetyCollector(Node):
             "ocs_command_age_s",
         ]
 
-        for i in range(1, 5):
-            self.fields += [
-                f"torso_joint{i}_measured_rad",
-                f"torso_joint{i}_measured_velocity_rad_s",
-                f"torso_joint{i}_measured_velocity_deg_s",
-                f"torso_joint{i}_effort",
-                f"torso_joint{i}_ocs_command_rad",
-                f"torso_joint{i}_ocs_command_rate_deg_s",
-            ]
+        # VR-only mode: record VR motion only.
 
         self.writer_thread = threading.Thread(
             target=self.writer_loop,
@@ -273,49 +270,30 @@ class VerticalSafetyCollector(Node):
             qos_profile_sensor_data,
         )
 
-        self.get_logger().info(
-            f"Waiting for torso feedback {args.feedback_topic}"
-        )
-        fb_type = get_topic_type(self, args.feedback_topic, 10.0)
+        # VR-only collection mode.
+        # No robot feedback and no OCS2 command are required.
 
-        if fb_type is None:
-            raise RuntimeError(
-                f"Cannot discover topic type for {args.feedback_topic}"
-            )
+        if args.feedback_topic:
+            fb_type = get_topic_type(self, args.feedback_topic, 3.0)
+            if fb_type is not None:
+                fb_msg_cls = get_message(fb_type)
+                self.create_subscription(
+                    fb_msg_cls,
+                    args.feedback_topic,
+                    self.feedback_callback,
+                    qos_profile_sensor_data,
+                )
 
-        self.get_logger().info(
-            f"Torso feedback type: {fb_type}"
-        )
-        fb_msg_cls = get_message(fb_type)
-
-        self.create_subscription(
-            fb_msg_cls,
-            args.feedback_topic,
-            self.feedback_callback,
-            qos_profile_sensor_data,
-        )
-
-        # OCS command is useful but optional.
-        cmd_type = get_topic_type(self, args.ocs_topic, 5.0)
-
-        if cmd_type is None:
-            self.get_logger().warning(
-                f"OCS command topic {args.ocs_topic} not found. "
-                "VR + torso feedback will still be recorded."
-            )
-        else:
-            self.get_logger().info(
-                f"OCS command type: {cmd_type}"
-            )
-
-            cmd_msg_cls = get_message(cmd_type)
-
-            self.create_subscription(
-                cmd_msg_cls,
-                args.ocs_topic,
-                self.command_callback,
-                qos_profile_sensor_data,
-            )
+        if args.ocs_topic:
+            cmd_type = get_topic_type(self, args.ocs_topic, 3.0)
+            if cmd_type is not None:
+                cmd_msg_cls = get_message(cmd_type)
+                self.create_subscription(
+                    cmd_msg_cls,
+                    args.ocs_topic,
+                    self.command_callback,
+                    qos_profile_sensor_data,
+                )
 
         self.get_logger().info(
             f"CSV: {self.output_path}"
@@ -477,36 +455,6 @@ class VerticalSafetyCollector(Node):
             "ocs_command_age_s": cmd_age,
         }
 
-        for i in range(4):
-            v_rad_s = fb["vel"][i]
-
-            row[
-                f"torso_joint{i+1}_measured_rad"
-            ] = fb["pos"][i]
-
-            row[
-                f"torso_joint{i+1}_measured_velocity_rad_s"
-            ] = v_rad_s
-
-            row[
-                f"torso_joint{i+1}_measured_velocity_deg_s"
-            ] = (
-                math.degrees(v_rad_s)
-                if not math.isnan(v_rad_s)
-                else nan()
-            )
-
-            row[
-                f"torso_joint{i+1}_effort"
-            ] = fb["eff"][i]
-
-            row[
-                f"torso_joint{i+1}_ocs_command_rad"
-            ] = cmd["pos"][i]
-
-            row[
-                f"torso_joint{i+1}_ocs_command_rate_deg_s"
-            ] = cmd["rate_deg_s"][i]
 
         try:
             self.rows.put_nowait(row)
@@ -601,12 +549,12 @@ def main():
 
     parser.add_argument(
         "--feedback-topic",
-        default="/hdas/feedback_torso",
+        default="",
     )
 
     parser.add_argument(
         "--ocs-topic",
-        default="/isaac/joint_command",
+        default="",
     )
 
     parser.add_argument(
