@@ -107,7 +107,7 @@ export R1PRO_REAL_MOTION_ENABLED=true
 1，显示给出取消门控：
 R1PRO_REAL_BODY_HORIZONTAL_GATE_ENABLED=false \
 ./scripts/start_real_bridge.sh
-2，显示给出取消门控：
+2，显示给出取消底盘约束：
 export R1PRO_DYNAMIC_BASE_REFERENCE_ENABLED=false
 ./scripts/start_ocs2.sh
 
@@ -143,3 +143,29 @@ fsm=3
 | `+0.974 rad` | `55.8°` | `约 0` | `-14.96～-14.98` |
 | `+0.982 rad` | `56.3°` | `+0.002 rad/s` | `-14.982` |
 | `+0.999 rad` | `57.2°` | `+0.002 rad/s` | `-14.932`，随后报告堵转 |
+
+
+
+w1过热：
+---
+header:
+  stamp:
+    sec: 1790134484
+    nanosec: 849920586
+  frame_id: ''
+name_id: TORSO_ERROR
+errors:
+- name: w1
+  error_code: 8192
+  error_description:
+  - BOARD_OVER_TEMPERATURE
+- name: w2
+  error_code: 0
+  error_description: []
+- name: w3
+  error_code: 0
+  error_description: []
+- name: w4
+  error_code: 0
+  error_description: []
+---
