@@ -116,6 +116,13 @@ export R1PRO_DYNAMIC_BASE_REFERENCE_ENABLED=false
 cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
 
 ./scripts/start_ocs2.sh
+#
+显式给出录制数据的ocs：
+cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_real_robot_bridge
+./scripts/start_ocs2_mode0_recording.sh
+#
+数据默认保存到：
+logs/mode0_analysis/mode0_YYYYmmdd_HHMMSS.csv
 ###
 
 

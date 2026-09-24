@@ -64,6 +64,15 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_isaac_target_bridge
 ./scripts/start_ocs2.sh
 ```
 
+记录模式：
+```bash
+cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_isaac_target_bridge
+./scripts/start_ocs2_mode0_recording.sh
+#
+- CSV默认保存到：
+logs/mode0_analysis/mode0_YYYYmmdd_HHMMSS.csv
+```
+
 等待：
 
 ```text

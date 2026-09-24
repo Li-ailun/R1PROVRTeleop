@@ -11,6 +11,7 @@ from collections import deque
 import rclpy
 from geometry_msgs.msg import PoseStamped
 from rclpy.node import Node
+from std_msgs.msg import Int32, String
 
 
 def mat_mul(a, b):
@@ -227,6 +228,12 @@ class VrTargetBridge(Node):
         self.body_horizontal_gate_enabled = parse_bool(
             os.getenv("R1PRO_BODY_HORIZONTAL_GATE_ENABLED", "true")
         )
+        self.analysis_mode_pub = self.create_publisher(
+            Int32, "/r1pro/sim/vr_control_mode", 10)
+        self.analysis_frame_pub = self.create_publisher(
+            String, "/r1pro/sim/vr_frame_json", 10)
+        self.analysis_gate_pub = self.create_publisher(
+            String, "/r1pro/sim/body_gate_state", 10)
         self.create_subscription(PoseStamped, "/left_current_pose", lambda m: self.set_target("left", m), 10)
         self.create_subscription(PoseStamped, "/right_current_pose", lambda m: self.set_target("right", m), 10)
         self.create_subscription(PoseStamped, "/body_current_pose", lambda m: self.set_target("body", m), 10)
@@ -324,14 +331,21 @@ class VrTargetBridge(Node):
         if latest is None:
             return
         vr = self.vr_poses(latest)
-        if vr is None or not all(self.target_anchor.values()):
+        if vr is None:
             return
 
         control_mode = int(latest.get("control_mode", -1))
+        self.analysis_mode_pub.publish(Int32(data=control_mode))
+        self.analysis_frame_pub.publish(String(
+            data=json.dumps(latest, separators=(",", ":"))))
+        if not all(self.target_anchor.values()):
+            return
         previous_mode = self.previous_control_mode
         self.previous_control_mode = control_mode
 
         if control_mode != 0:
+            self.analysis_gate_pub.publish(String(
+                data=self.body_horizontal_gate.state))
             if previous_mode != control_mode:
                 self.get_logger().info(
                     f"control_mode={control_mode}: targets frozen; VR motion is not accumulated"
@@ -355,6 +369,8 @@ class VrTargetBridge(Node):
             packet = json.dumps({"kind": "vr_target", "side": side,
                                  "pose": pose}, separators=(",", ":"))
             self.sock.sendto(packet.encode("utf-8"), self.destination)
+        self.analysis_gate_pub.publish(String(
+            data=self.body_horizontal_gate.state))
 
     def destroy_node(self):
         self.frame_socket.close()
