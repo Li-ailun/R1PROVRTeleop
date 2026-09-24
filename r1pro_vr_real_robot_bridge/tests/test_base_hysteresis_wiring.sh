@@ -12,6 +12,10 @@ for variable in \
   grep -Fq "$variable" "$ROOT/config/real_robot.env"
   grep -Fq "$variable" "$ROOT/scripts/start_real_bridge.sh"
 done
+grep -Fq ': "${R1PRO_BASE_RELEASE_LINEAR_MPS:=0.065}"' \
+  "$ROOT/config/real_robot.env"
+grep -Fq ': "${R1PRO_BASE_STOP_LINEAR_MPS:=0.055}"' \
+  "$ROOT/config/real_robot.env"
 grep -Fq 'BaseMotionHysteresis' "$ROOT/src/r1pro_real_bridge/command_adapter.py"
 grep -Fq '"/r1pro/real/base_motion_state"' \
   "$ROOT/src/r1pro_real_bridge/command_adapter.py"

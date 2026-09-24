@@ -106,6 +106,7 @@ class LiveGateEvaluator(Node):
             args.enter_ratio,
             args.hold_ratio,
             args.release_m,
+            lateral_enter_ratio=args.lateral_enter_ratio,
         )
         self.latest_head = None
         self.latest_mode = None
@@ -248,11 +249,12 @@ def main():
     parser.add_argument("--prepare-sec", type=float, default=3.0)
     parser.add_argument("--move-sec", type=float, default=3.0)
     parser.add_argument("--still-sec", type=float, default=3.0)
-    parser.add_argument("--window-sec", type=float, default=0.15)
-    parser.add_argument("--activation-m", type=float, default=0.008)
-    parser.add_argument("--enter-ratio", type=float, default=1.5)
-    parser.add_argument("--hold-ratio", type=float, default=1.2)
-    parser.add_argument("--release-m", type=float, default=0.003)
+    parser.add_argument("--window-sec", type=float, default=0.30)
+    parser.add_argument("--activation-m", type=float, default=0.005)
+    parser.add_argument("--enter-ratio", type=float, default=1.8)
+    parser.add_argument("--lateral-enter-ratio", type=float, default=0.8)
+    parser.add_argument("--hold-ratio", type=float, default=0.8)
+    parser.add_argument("--release-m", type=float, default=0.002)
     args = parser.parse_args()
 
     output_dir = SCRIPT_DIR.parent / "logs" / "body_horizontal_gate"

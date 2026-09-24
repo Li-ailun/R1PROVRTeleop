@@ -68,12 +68,14 @@ class RealBodyHorizontalGate:
         enter_ratio,
         hold_ratio,
         release_threshold_m,
+        lateral_enter_ratio=None,
     ):
         self.enabled = bool(enabled)
         self.gate = vr_math.BodyHorizontalGate(
             window_sec=window_sec,
             activation_threshold_m=activation_threshold_m,
             enter_ratio=enter_ratio,
+            lateral_enter_ratio=lateral_enter_ratio,
             hold_ratio=hold_ratio,
             release_threshold_m=release_threshold_m,
         )
@@ -111,11 +113,12 @@ class RealVrTargetBridge(Node):
         self.declare_parameter("target_rate_hz", 20.0)
         self.declare_parameter("target_ready_delay_sec", 0.5)
         self.declare_parameter("body_horizontal_gate_enabled", True)
-        self.declare_parameter("body_gate_window_sec", 0.15)
-        self.declare_parameter("body_gate_activation_m", 0.008)
-        self.declare_parameter("body_gate_enter_ratio", 1.5)
-        self.declare_parameter("body_gate_hold_ratio", 1.2)
-        self.declare_parameter("body_gate_release_m", 0.003)
+        self.declare_parameter("body_gate_window_sec", 0.30)
+        self.declare_parameter("body_gate_activation_m", 0.005)
+        self.declare_parameter("body_gate_enter_ratio", 1.8)
+        self.declare_parameter("body_gate_lateral_enter_ratio", 0.8)
+        self.declare_parameter("body_gate_hold_ratio", 0.8)
+        self.declare_parameter("body_gate_release_m", 0.002)
         self.current = {side: None for side in ("left", "right", "body")}
         self.target_anchor = dict(self.current)
         self.last_target = dict(self.current)
@@ -133,6 +136,8 @@ class RealVrTargetBridge(Node):
             activation_threshold_m=float(self.get_parameter(
                 "body_gate_activation_m").value),
             enter_ratio=float(self.get_parameter("body_gate_enter_ratio").value),
+            lateral_enter_ratio=float(self.get_parameter(
+                "body_gate_lateral_enter_ratio").value),
             hold_ratio=float(self.get_parameter("body_gate_hold_ratio").value),
             release_threshold_m=float(self.get_parameter(
                 "body_gate_release_m").value),

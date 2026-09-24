@@ -110,10 +110,13 @@ class BodyHorizontalGate:
         enter_ratio,
         hold_ratio,
         release_threshold_m,
+        lateral_enter_ratio=None,
     ):
         self.window_sec = float(window_sec)
         self.activation_threshold_m = float(activation_threshold_m)
         self.enter_ratio = float(enter_ratio)
+        self.lateral_enter_ratio = float(
+            enter_ratio if lateral_enter_ratio is None else lateral_enter_ratio)
         self.hold_ratio = float(hold_ratio)
         self.release_threshold_m = float(release_threshold_m)
         self.samples = deque()
@@ -159,7 +162,7 @@ class BodyHorizontalGate:
         )
         enter_left = self._dominates(
             window_left, window_forward,
-            self.activation_threshold_m, self.enter_ratio,
+            self.activation_threshold_m, self.lateral_enter_ratio,
         )
 
         if self.state == self.FORWARD_BACK:
@@ -219,11 +222,13 @@ class VrTargetBridge(Node):
             "body": float(os.getenv("R1PRO_VR_HEAD_POSITION_SCALE", "1.0")),
         }
         self.body_horizontal_gate = BodyHorizontalGate(
-            window_sec=os.getenv("R1PRO_BODY_GATE_WINDOW_SEC", "0.15"),
-            activation_threshold_m=os.getenv("R1PRO_BODY_GATE_ACTIVATION_M", "0.008"),
-            enter_ratio=os.getenv("R1PRO_BODY_GATE_ENTER_RATIO", "1.5"),
-            hold_ratio=os.getenv("R1PRO_BODY_GATE_HOLD_RATIO", "1.2"),
-            release_threshold_m=os.getenv("R1PRO_BODY_GATE_RELEASE_M", "0.003"),
+            window_sec=os.getenv("R1PRO_BODY_GATE_WINDOW_SEC", "0.30"),
+            activation_threshold_m=os.getenv("R1PRO_BODY_GATE_ACTIVATION_M", "0.005"),
+            enter_ratio=os.getenv("R1PRO_BODY_GATE_ENTER_RATIO", "1.8"),
+            lateral_enter_ratio=os.getenv(
+                "R1PRO_BODY_GATE_LATERAL_ENTER_RATIO", "0.8"),
+            hold_ratio=os.getenv("R1PRO_BODY_GATE_HOLD_RATIO", "0.8"),
+            release_threshold_m=os.getenv("R1PRO_BODY_GATE_RELEASE_M", "0.002"),
         )
         self.body_horizontal_gate_enabled = parse_bool(
             os.getenv("R1PRO_BODY_HORIZONTAL_GATE_ENABLED", "true")
