@@ -386,29 +386,42 @@ class VrPoseFreezeEvent:
 
 
 class VrPoseFreezeGuard:
-    """Detect an exactly repeated HMD or controller pose in adjacent frames."""
+    """Detect the vendor's simultaneous invalid-hand tracking sentinel."""
 
     SOURCES = ("head", "left_controller", "right_controller")
+    INVALID_HAND_POSE = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
 
-    def __init__(self):
-        self.previous = None
+    def __init__(self, consecutive_repeat_frames: int = 3):
+        self.consecutive_repeat_frames = int(consecutive_repeat_frames)
+        if self.consecutive_repeat_frames < 1:
+            raise ValueError("VR freeze repeat count must be positive")
+        self.repeat_count = 0
 
     def reset(self):
-        self.previous = None
+        self.repeat_count = 0
 
     def observe(self, head, left, right):
         current = tuple(tuple(float(value) for value in pose)
                         for pose in (head, left, right))
         if any(len(pose) != 7 for pose in current):
             raise ValueError("VR freeze guard expects three 7D poses")
-        previous = self.previous
-        self.previous = current
-        if previous is None:
+        _, left, right = current
+        if not (left == self.INVALID_HAND_POSE
+                and right == self.INVALID_HAND_POSE):
+            self.repeat_count = 0
             return None
-        for source, old_pose, new_pose in zip(self.SOURCES, previous, current):
-            if new_pose == old_pose:
-                return VrPoseFreezeEvent(source, new_pose)
+        self.repeat_count += 1
+        if self.repeat_count >= self.consecutive_repeat_frames:
+            return VrPoseFreezeEvent(
+                "left_controller+right_controller", left + right)
         return None
+
+
+def vr_freeze_detection_enabled(control_mode, targets_ready: bool,
+                                paused: bool, stopped: bool) -> bool:
+    """Run freeze detection only in an established, active mode-0 session."""
+    return (control_mode == 0 and bool(targets_ready)
+            and not bool(paused) and not bool(stopped))
 
 
 @dataclass(frozen=True)

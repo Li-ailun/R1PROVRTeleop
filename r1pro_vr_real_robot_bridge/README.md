@@ -353,14 +353,13 @@ The target bridge receives transient-local `/r1pro/real/operator_pause` state.
 Disconnect buttons no longer freeze only the corresponding hand target; the
 pause/resume action is atomic for the complete 21D controller.
 
-### Exact VR tracking-freeze termination
+### Invalid VR tracking-sentinel termination
 
-During active mode 0 (excluding an intentional operator pause), the command
-adapter compares each incoming 7D head, left-controller, and right-controller
-pose with the same source in the immediately preceding `/vr_pose` frame. The
-comparison is exact: there is no epsilon, timeout, or repeated-frame counter.
-If any one complete pose is bit-for-value identical, the bridge permanently
-latches `HOLD:vr_pose_frozen:<source>`, requests FSM 2, freezes target output,
+After mode-0 targets are ready (excluding an intentional operator pause), the
+command adapter watches for the vendor's invalid tracking sentinel on both
+controllers: zero position plus identity quaternion. Both hands must report
+that exact sentinel for three consecutive frames before the bridge permanently latches
+`HOLD:vr_pose_frozen:<source>`, requests FSM 2, freezes target output,
 publishes measured upper-body HOLD plus exact-zero base commands, and sends the
 same OCS2 process-group termination request used by hardware faults and the
 right disconnect button. The red terminal message includes the frozen source

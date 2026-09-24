@@ -26,6 +26,7 @@ from .core import (BaseMotionHysteresis, DisconnectButtonController,
                    reset_command_seed, runtime_stale_requires_stop,
                    select_command_route, split_model_command,
                    SafetyArbiter, unsupported_mode_requires_stop,
+                   vr_freeze_detection_enabled,
                    VrHeadMotionTracker, VrPoseFreezeGuard)
 from .safety_history import SafetyHistoryRecorder
 
@@ -91,6 +92,7 @@ class RealCommandAdapter(Node):
         self.command_stamps = {}
         self.fsm_state = None
         self.latest_measured = None
+        self.hold_reference = None
         self.latest_command = None
         self.latest_base = Twist()
         self.last_sent_upper = None
@@ -300,9 +302,11 @@ class RealCommandAdapter(Node):
                     "\033[92m[OPERATOR RESUME] second left_disconnect_pressed "
                     "rising edge: requesting fresh three-target anchors and a fresh "
                     "OCS2 session before command forwarding resumes.\033[0m")
-        if new_mode != 0 or pause_toggled or self.safety_arbiter.paused:
+        if not vr_freeze_detection_enabled(
+                new_mode, self.targets_ready,
+                self.safety_arbiter.paused, self.safety_arbiter.stopped):
             self.vr_pose_freeze_guard.reset()
-        elif not self.safety_arbiter.stopped:
+        else:
             head_pose = tuple(msg.head_position) + tuple(msg.head_quaternion)
             left_pose = tuple(msg.left_position) + tuple(msg.left_quaternion)
             right_pose = tuple(msg.right_position) + tuple(msg.right_quaternion)
@@ -313,8 +317,9 @@ class RealCommandAdapter(Node):
                 reason = f"vr_pose_frozen:{freeze.source}"
                 self.request_safety_stop(
                     reason, now,
-                    "\033[91m[VR TRACKING FAILURE] EXACT ADJACENT-FRAME POSE "
-                    f"FREEZE: source={freeze.source} pose=[{pose_text}] reason={reason}; "
+                    "\033[91m[VR TRACKING FAILURE] BOTH HANDS REPORTED THE "
+                    "INVALID ZERO-POSE SENTINEL FOR THREE FRAMES: "
+                    f"source={freeze.source} pose=[{pose_text}] reason={reason}; "
                     "OCS2 termination requested, measured upper-body HOLD and zero "
                     "base latched until manual restart.\033[0m")
         try:
@@ -347,18 +352,29 @@ class RealCommandAdapter(Node):
             self.get_logger().info(
                 "Reset HOLD cleared by nonzero-to-mode0 transition; waiting for "
                 "fresh target handshake and OCS2 session reinitialization")
-        if self.reset_controller.update_request(bool(msg.need_reset_to_init), now):
-            self.safety_arbiter.begin_reset()
-            self.publish_safety_status()
-            self.ocs_rearm.begin(self.fsm_state, now)
-            self.reset_command = reset_command_seed(self.latest_measured)
-            self.last_reset_command_at = now
-            self.publish_fsm_command(2, now, force=True)
-            self.get_logger().warning(
-                "\033[93m[RESET] need_reset_to_init rising edge: entering exclusive "
-                "RESETTING; OCS2 switched to HOLD, commands blocked and base zero "
-                f"selected; reset ramp={math.degrees(self.reset_max_speed_rad_s):g} "
-                "deg/s\033[0m")
+        self.begin_reset_from_signal(bool(msg.need_reset_to_init), now)
+
+    def begin_reset_from_signal(self, requested, now):
+        """Start reset unless a permanent safety stop already owns the system."""
+        if self.safety_arbiter.stopped:
+            return False
+        if not self.reset_controller.update_request(bool(requested), now):
+            return False
+        # Reset is an intentional motion trajectory, so it must not inherit a
+        # fixed pose captured by an earlier recoverable pause.
+        self.hold_reference = None
+        self.safety_arbiter.begin_reset()
+        self.publish_safety_status()
+        self.ocs_rearm.begin(self.fsm_state, now)
+        self.reset_command = reset_command_seed(self.latest_measured)
+        self.last_reset_command_at = now
+        self.publish_fsm_command(2, now, force=True)
+        self.get_logger().warning(
+            "\033[93m[RESET] need_reset_to_init rising edge: entering exclusive "
+            "RESETTING; OCS2 switched to HOLD, commands blocked and base zero "
+            f"selected; reset ramp={math.degrees(self.reset_max_speed_rad_s):g} "
+            "deg/s\033[0m")
+        return True
 
     def publish_operator_pause(self, paused):
         msg = Bool()
@@ -385,6 +401,7 @@ class RealCommandAdapter(Node):
         decision = self.safety_arbiter.request_pause(source)
         self.publish_safety_status()
         if decision.changed:
+            self.latch_hold_reference(refresh=True)
             self.targets_ready = False
             self.vr_pose_freeze_guard.reset()
             self.publish_operator_pause(True)
@@ -404,6 +421,9 @@ class RealCommandAdapter(Node):
         return decision
 
     def apply_rearm_side_effects(self, now):
+        # Resume always starts from the latest real state through a fresh
+        # target anchor and OCS2 session, not from the old paused policy.
+        self.hold_reference = None
         self.targets_ready = False
         self.vr_pose_freeze_guard.reset()
         self.ocs_rearm.begin(getattr(self, "fsm_state", None), now)
@@ -426,6 +446,7 @@ class RealCommandAdapter(Node):
         self.publish_safety_status()
         if not decision.entered_stop:
             return decision
+        self.latch_hold_reference(refresh=True)
         self.targets_ready = False
         self.vr_pose_freeze_guard.reset()
         self.publish_operator_pause(True)
@@ -544,6 +565,15 @@ class RealCommandAdapter(Node):
         self.base_pub.publish(msg)
         self.last_sent_base = [0.0, 0.0, 0.0]
 
+    def latch_hold_reference(self, refresh=False):
+        """Capture one measured 18D pose and keep it fixed until re-arming."""
+        latest_measured = getattr(self, "latest_measured", None)
+        hold_reference = getattr(self, "hold_reference", None)
+        if latest_measured is not None and (refresh or hold_reference is None):
+            hold_reference = tuple(latest_measured)
+            self.hold_reference = hold_reference
+        return hold_reference
+
     def publish_measured_hold(self, now, reason, force_fsm=False):
         if force_fsm or self.fsm_state != 2:
             self.publish_fsm_command(2, now, force=force_fsm)
@@ -553,12 +583,13 @@ class RealCommandAdapter(Node):
         self.last_gate = ("HOLD", reason)
         if self.dry_run:
             return
-        if self.latest_measured is not None:
-            groups = split_model_command(self.latest_measured)
+        hold_reference = self.latch_hold_reference()
+        if hold_reference is not None:
+            groups = split_model_command(hold_reference)
             self.torso_pub.publish(self.joint_message(*groups["torso"]))
             self.left_pub.publish(self.joint_message(*groups["left"]))
             self.right_pub.publish(self.joint_message(*groups["right"]))
-            self.last_sent_upper = tuple(self.latest_measured)
+            self.last_sent_upper = tuple(hold_reference)
         self.publish_zero_base()
 
     def publish_base_motion_state(self, now=None):

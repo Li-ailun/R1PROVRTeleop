@@ -23,13 +23,22 @@ class SafetyArbiterAdapterTests(unittest.TestCase):
         adapter.targets_ready = True
         adapter.vr_pose_freeze_guard = Mock()
         adapter.ocs_rearm = Mock()
+        adapter.reset_controller = Mock()
+        adapter.reset_controller.update_request.return_value = True
+        adapter.latest_measured = [0.0] * 18
+        adapter.hold_reference = None
+        adapter.fsm_state = 3
+        adapter.reset_max_speed_rad_s = 0.1
         return adapter
 
     def test_pause_and_resume_use_unified_arbiter(self):
         adapter = self.make_adapter()
+        pause_pose = tuple(0.1 * index for index in range(18))
+        adapter.latest_measured = pause_pose
         adapter.safety_arbiter.mark_running()
         adapter.request_safety_pause("left_disconnect", 1.0)
         self.assertEqual(adapter.safety_arbiter.state, "PAUSED")
+        self.assertEqual(adapter.hold_reference, pause_pose)
         self.assertEqual(
             adapter.pause_request_pub.publish.call_args.args[0].data,
             "PAUSE:left_disconnect")
@@ -37,6 +46,7 @@ class SafetyArbiterAdapterTests(unittest.TestCase):
             1.0, "paused:left_disconnect")
         adapter.request_safety_resume("left_disconnect", 2.0)
         self.assertEqual(adapter.safety_arbiter.state, "REARMING")
+        self.assertIsNone(adapter.hold_reference)
         self.assertEqual(
             adapter.pause_request_pub.publish.call_args.args[0].data,
             "RESUME:left_disconnect")
@@ -44,12 +54,15 @@ class SafetyArbiterAdapterTests(unittest.TestCase):
 
     def test_stop_side_effects_happen_only_once_and_reason_is_immutable(self):
         adapter = self.make_adapter()
+        stop_pose = tuple(0.2 * index for index in range(18))
+        adapter.latest_measured = stop_pose
         adapter.safety_arbiter.mark_running()
         adapter.request_safety_stop("joint_step:left_joint1", 1.0)
         adapter.request_safety_stop("hardware_error:torso:w1", 2.0)
         self.assertEqual(adapter.safety_arbiter.state, "STOPPED_LATCHED")
         self.assertEqual(adapter.safety_arbiter.reason,
                          "joint_step:left_joint1")
+        self.assertEqual(adapter.hold_reference, stop_pose)
         self.assertEqual(adapter.ocs2_emergency_stop_pub.publish.call_count, 1)
         adapter.publish_measured_hold.assert_called_once_with(
             1.0, "joint_step:left_joint1")
@@ -103,6 +116,22 @@ class SafetyArbiterAdapterTests(unittest.TestCase):
         pause_message = adapter.operator_pause_pub.publish.call_args.args[0]
         self.assertFalse(pause_message.data)
         adapter.ocs_rearm.begin.assert_called_once()
+
+    def test_permanent_stop_ignores_later_reset_rising_edge(self):
+        adapter = self.make_adapter()
+        adapter.safety_arbiter.request_stop("fault")
+        self.assertFalse(adapter.begin_reset_from_signal(True, 5.0))
+        adapter.reset_controller.update_request.assert_not_called()
+        adapter.publish_fsm_command.assert_not_called()
+
+    def test_hold_reference_does_not_follow_later_feedback(self):
+        adapter = self.make_adapter()
+        first_pose = tuple(0.1 * index for index in range(18))
+        later_pose = tuple(1.0 + 0.1 * index for index in range(18))
+        adapter.latest_measured = first_pose
+        self.assertEqual(adapter.latch_hold_reference(), first_pose)
+        adapter.latest_measured = later_pose
+        self.assertEqual(adapter.latch_hold_reference(), first_pose)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ from r1pro_real_bridge.core import (
     yaw_from_quaternion,
     HardwareBlockageLatch,
     VrHeadMotionTracker,
+    vr_freeze_detection_enabled,
     reset_command_seed,
     runtime_stale_requires_stop,
     unsupported_mode_requires_stop,
@@ -442,27 +443,41 @@ class VrPoseFreezeGuardTests(unittest.TestCase):
     def test_first_frame_only_initializes_reference(self):
         self.assertIsNone(self.guard.observe(self.head, self.left, self.right))
 
-    def test_exactly_unchanged_head_triggers(self):
-        self.guard.observe(self.head, self.left, self.right)
-        changed_left = (1.100001,) + self.left[1:]
-        changed_right = (2.100001,) + self.right[1:]
-        event = self.guard.observe(self.head, changed_left, changed_right)
-        self.assertEqual(event.source, "head")
-        self.assertEqual(event.pose, self.head)
+    def test_repeated_valid_stationary_poses_never_trigger(self):
+        for _ in range(10):
+            self.assertIsNone(
+                self.guard.observe(self.head, self.left, self.right))
 
-    def test_exactly_unchanged_left_or_right_triggers(self):
+    def test_both_invalid_hand_sentinels_trigger_on_third_frame(self):
+        invalid_hand = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+        self.assertIsNone(
+            self.guard.observe(self.head, invalid_hand, invalid_hand))
+        self.assertIsNone(self.guard.observe(self.head, self.left, self.right))
+        self.assertIsNone(
+            self.guard.observe(self.head, invalid_hand, invalid_hand))
+        self.assertIsNone(
+            self.guard.observe(self.head, invalid_hand, invalid_hand))
+        event = self.guard.observe(self.head, invalid_hand, invalid_hand)
+        self.assertEqual(event.source, "left_controller+right_controller")
+        self.assertEqual(event.pose, invalid_hand + invalid_hand)
+
+    def test_one_valid_hand_prevents_trigger(self):
+        invalid_hand = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+        for _ in range(5):
+            self.assertIsNone(
+                self.guard.observe(self.head, invalid_hand, self.right))
+
+    def test_valid_frame_resets_invalid_sentinel_counter(self):
+        invalid_hand = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+        self.guard.observe(self.head, invalid_hand, invalid_hand)
+        self.guard.observe(self.head, invalid_hand, invalid_hand)
         self.guard.observe(self.head, self.left, self.right)
-        changed_head = (0.100001,) + self.head[1:]
-        changed_right = (2.100001,) + self.right[1:]
-        self.assertEqual(
-            self.guard.observe(changed_head, self.left, changed_right).source,
-            "left_controller")
-        self.guard.reset()
-        self.guard.observe(self.head, self.left, self.right)
-        changed_left = (1.100001,) + self.left[1:]
-        self.assertEqual(
-            self.guard.observe(changed_head, changed_left, self.right).source,
-            "right_controller")
+        self.assertIsNone(
+            self.guard.observe(self.head, invalid_hand, invalid_hand))
+        self.assertIsNone(
+            self.guard.observe(self.head, invalid_hand, invalid_hand))
+        self.assertIsNotNone(
+            self.guard.observe(self.head, invalid_hand, invalid_hand))
 
     def test_any_float_change_prevents_trigger(self):
         self.guard.observe(self.head, self.left, self.right)
@@ -475,6 +490,13 @@ class VrPoseFreezeGuardTests(unittest.TestCase):
         self.guard.observe(self.head, self.left, self.right)
         self.guard.reset()
         self.assertIsNone(self.guard.observe(self.head, self.left, self.right))
+
+    def test_detection_only_runs_after_mode_zero_targets_are_ready(self):
+        self.assertFalse(vr_freeze_detection_enabled(0, False, False, False))
+        self.assertFalse(vr_freeze_detection_enabled(2, True, False, False))
+        self.assertFalse(vr_freeze_detection_enabled(0, True, True, False))
+        self.assertFalse(vr_freeze_detection_enabled(0, True, False, True))
+        self.assertTrue(vr_freeze_detection_enabled(0, True, False, False))
 
 
 class SafetyArbiterTests(unittest.TestCase):
