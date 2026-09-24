@@ -47,5 +47,5 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop
 source .venv_bag_plot/bin/activate
 source r1pro_vr_real_robot_bridge/scripts/source_env.sh
 
-python datasets/tools/plot_r1pro_bag_curves.py \
-datasets/r1pro_official_20260924_105734
+python3 datasets/tools/plot_r1pro_bag_topics.py \
+datasets/r1pro_official_20260924_180823
