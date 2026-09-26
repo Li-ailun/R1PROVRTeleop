@@ -123,11 +123,11 @@ export R1PRO_REAL_BODY_GATE_LATERAL_ENTER_RATIO=0.8
 export R1PRO_REAL_BODY_GATE_HOLD_RATIO=0.8
 export R1PRO_REAL_BODY_GATE_RELEASE_M=0.002
 export R1PRO_OCS_REARM_SETTLE_SEC=0.0
-export R1PRO_BASE_RELEASE_LINEAR_MPS=0.04
+export R1PRO_BASE_RELEASE_LINEAR_MPS=0.070
 export R1PRO_BASE_RELEASE_ANGULAR_RPS=0.08
 export R1PRO_BASE_RELEASE_DURATION_SEC=0.10
-export R1PRO_BASE_STOP_LINEAR_MPS=0.02
-export R1PRO_BASE_STOP_ANGULAR_RPS=0.04
+export R1PRO_BASE_STOP_LINEAR_MPS=0.060
+export R1PRO_BASE_STOP_ANGULAR_RPS=0.050
 export R1PRO_BASE_STOP_DURATION_SEC=0.15
 ```
 
@@ -391,9 +391,9 @@ Twist before publishing it to the W1 chassis. OCS2 continues solving against
 the real odometry; only near-zero execution commands are replaced by exact
 zero so tiny sign changes cannot make the three steering modules hunt between
 directions. From STOPPED, motion is released only after translation exceeds
-0.04 m/s or rotation exceeds 0.08 rad/s for 0.10 s. From MOVING, it returns to
-STOPPED after translation remains below 0.02 m/s and rotation remains below
-0.04 rad/s for 0.15 s; exact zero is sent throughout that confirmation window.
+0.070 m/s or rotation exceeds 0.08 rad/s for 0.10 s. From MOVING, it returns to
+STOPPED after translation remains below 0.060 m/s and rotation remains below
+0.050 rad/s for 0.15 s; exact zero is sent throughout that confirmation window.
 `monitor.sh` reports the raw OCS2 Twist, the command actually sent, and the
 STOPPED/MOVING state. It also reports BodyTarget and `torso_link4` world-frame
 roll/pitch/yaw, base odometry yaw, `link4-base` relative yaw, and
