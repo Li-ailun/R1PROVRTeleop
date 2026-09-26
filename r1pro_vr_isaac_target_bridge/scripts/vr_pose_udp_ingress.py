@@ -34,6 +34,8 @@ class VrIngress(Node):
             "disengage": bool(msg.disengage_by_operator),
             "left_disconnect": bool(msg.left_disconnect_pressed),
             "right_disconnect": bool(msg.right_disconnect_pressed),
+            "left_gripper_close": bool(msg.left_gripper_close),
+            "right_gripper_close": bool(msg.right_gripper_close),
         }
         self.sock.sendto(json.dumps(packet, separators=(",", ":")).encode(), self.destination)
         self.frames += 1

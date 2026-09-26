@@ -70,6 +70,12 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/r1pro_vr_isaac_target_bridge
 
 默认采用 `VrPose` 四元数顺序 `x,y,z,w`。平移映射已按本次实测修正为 `robot=[vr_z,-vr_x,vr_y]`；姿态使用 Galaxea 相对旋转的逆增量，再变换到 Isaac 坐标系。比例可在 `config/bridge.env` 中修改。
 
+左右夹爪使用与实机相同的 VR 按键语义：仅在 `control_mode=0` 时，
+`left_gripper_close` 或 `right_gripper_close` 的 `false -> true` 上升沿切换
+对应夹爪状态。Isaac 夹爪闭合目标为 `0.0 m`、张开目标为 `0.05 m`，
+通过 `/isaac/joint_states` 判断当前状态，并向 `/isaac/joint_command` 发送
+每侧两个夹爪关节的位置命令。按住按键不会重复切换。
+
 HMD 水平位移会经过严格单轴门控。最新实时数据
 `logs/body_horizontal_gate/gate_test_20260918_121226.csv` 已确认当前
 `map_vector()` 输出轴与操作者动作一致，因此不再应用固定朝向旋转：

@@ -13,6 +13,9 @@ export R1PRO_WBC_BASELINE ROS_DOMAIN_ID ROS_LOCALHOST_ONLY
 export R1PRO_VR_LEFT_POSITION_SCALE R1PRO_VR_RIGHT_POSITION_SCALE
 export R1PRO_VR_HEAD_POSITION_SCALE R1PRO_VR_ORIENTATION_SCALE
 export R1PRO_VR_OCS2_TARGET_RATE_HZ
+export R1PRO_SIM_GRIPPER_THRESHOLD_M R1PRO_SIM_GRIPPER_CLOSED_TARGET_M
+export R1PRO_SIM_GRIPPER_OPEN_TARGET_M R1PRO_SIM_GRIPPER_COMMAND_RATE_HZ
+export R1PRO_SIM_GRIPPER_COMMAND_TIMEOUT_SEC
 export R1PRO_BODY_GATE_WINDOW_SEC R1PRO_BODY_GATE_ACTIVATION_M
 export R1PRO_BODY_GATE_ENTER_RATIO R1PRO_BODY_GATE_LATERAL_ENTER_RATIO
 export R1PRO_BODY_GATE_HOLD_RATIO
@@ -36,17 +39,20 @@ ROS_DOMAIN_ID="$ROS_DOMAIN_ID" ROS_LOCALHOST_ONLY=1 \
   python3 "$R1PRO_WBC_BASELINE/scripts/base_pose_ros_bridge.py" & BASE_PID=$!
 ROS_DOMAIN_ID="$ROS_DOMAIN_ID" ROS_LOCALHOST_ONLY=1 \
   python3 "$ROOT/scripts/vr_pose_to_isaac_targets.py" & VR_PID=$!
+ROS_DOMAIN_ID="$ROS_DOMAIN_ID" ROS_LOCALHOST_ONLY=1 \
+  python3 "$ROOT/scripts/sim_gripper_adapter.py" & GRIPPER_PID=$!
 ISAAC_PID=""
 cleanup() {
   [[ -z "$ISAAC_PID" ]] || kill "$ISAAC_PID" 2>/dev/null || true
-  kill "$VR_PID" "$BASE_PID" "$INGRESS_PID" 2>/dev/null || true
-  wait "$VR_PID" "$BASE_PID" "$INGRESS_PID" 2>/dev/null || true
+  kill "$GRIPPER_PID" "$VR_PID" "$BASE_PID" "$INGRESS_PID" 2>/dev/null || true
+  wait "$GRIPPER_PID" "$VR_PID" "$BASE_PID" "$INGRESS_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
 sleep 0.5
 kill -0 "$VR_PID" 2>/dev/null || { echo "[ERROR] VR bridge failed to start" >&2; exit 1; }
 kill -0 "$INGRESS_PID" 2>/dev/null || { echo "[ERROR] /vr_pose ingress failed to start" >&2; exit 1; }
+kill -0 "$GRIPPER_PID" 2>/dev/null || { echo "[ERROR] simulation gripper adapter failed to start" >&2; exit 1; }
 
 ISAAC_PREFIX="$(cd "$(dirname "$ISAAC_PYTHON")/.." && pwd)"
 export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}:$ISAAC_PREFIX/lib/python3.11/site-packages/isaacsim/exts/isaacsim.ros2.bridge/humble/lib"
