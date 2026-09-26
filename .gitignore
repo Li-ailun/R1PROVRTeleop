@@ -289,4 +289,12 @@ CMakeFiles/
 /r1pro_e1_non2026_model/
 orin_dump/
 /datasets/
+!/datasets/
+/datasets/*
+!/datasets/tools/
+/datasets/tools/*
+!/datasets/tools/plot_r1pro_bag_state_action_html.py
+!/datasets/tools/tests/
+/datasets/tools/tests/*
+!/datasets/tools/tests/test_plot_r1pro_bag_state_action_html.py
 /.venv_bag_plot/
