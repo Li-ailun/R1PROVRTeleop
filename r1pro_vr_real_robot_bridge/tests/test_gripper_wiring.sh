@@ -18,6 +18,8 @@ done
 grep -Fq '/hdas/feedback_gripper_left' "$ROOT/scripts/start_real_bridge.sh"
 grep -Fq '/hdas/feedback_gripper_right' "$ROOT/scripts/start_real_bridge.sh"
 grep -Fq '/r1pro/real/gripper_state' "$ROOT/src/r1pro_real_bridge/monitor.py"
+grep -Fq ': "${R1PRO_GRIPPER_OPEN_TARGET:=80.0}"' "$ROOT/config/real_robot.env"
+grep -Fq '"open_target": 80.0' "$ROOT/src/r1pro_real_bridge/gripper_adapter.py"
 grep -Fq 'left_gripper_close' "$ROOT/README.md"
 grep -Fq 'right_gripper_close' "$ROOT/README.md"
 echo "Gripper startup/config/monitor documentation wiring OK"

@@ -24,6 +24,7 @@ class GripperToggleController:
         self.last_feedback = None
         self.last_feedback_at = None
         self.stable_state = None
+        self.hold_target = None
         self.pending_target = None
         self.command_started_at = None
         self.last_publish_at = None
@@ -41,6 +42,9 @@ class GripperToggleController:
         elif position > self.open_threshold:
             self.stable_state = "OPEN"
 
+        if self.hold_target is None and self.stable_state is not None:
+            self.hold_target = self._target_for_stable_state()
+
         if ((self.pending_target == self.open_target
              and position > self.open_threshold)
                 or (self.pending_target == self.closed_target
@@ -48,6 +52,13 @@ class GripperToggleController:
             self.pending_target = None
             self.command_started_at = None
             self.last_publish_at = None
+
+    def _target_for_stable_state(self):
+        if self.stable_state == "CLOSED":
+            return self.closed_target
+        if self.stable_state == "OPEN":
+            return self.open_target
+        return None
 
     def cancel(self):
         self.pending_target = None
@@ -79,20 +90,24 @@ class GripperToggleController:
 
         self.pending_target = (self.open_target if self.stable_state == "CLOSED"
                                else self.closed_target)
+        self.hold_target = self.pending_target
         self.command_started_at = now
         self.last_publish_at = None
         return self.pending_target
 
     def next_command(self, now):
         now = float(now)
-        if self.pending_target is None:
+        if self.hold_target is None:
             return None
-        if now >= self.command_started_at + self.command_timeout_sec:
+        if (self.pending_target is not None
+                and now >= self.command_started_at + self.command_timeout_sec):
+            fallback_target = self._target_for_stable_state()
             self.cancel()
+            if fallback_target is not None:
+                self.hold_target = fallback_target
             self.last_rejection = "command_timeout"
-            return None
         if (self.last_publish_at is not None
                 and now - self.last_publish_at < self.command_period_sec):
             return None
         self.last_publish_at = now
-        return self.pending_target
+        return self.hold_target

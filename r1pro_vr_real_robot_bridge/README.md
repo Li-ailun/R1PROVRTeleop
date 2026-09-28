@@ -406,7 +406,7 @@ The real bridge controls each gripper independently from the rising edge of
 `left_gripper_close` or `right_gripper_close` in `/vr_pose`. Toggles are
 accepted only in `control_mode=0`; a button held while entering mode 0 must be
 released and pressed again. Feedback at or below 50 is classified as closed and
-toggles to target 100, while feedback above 50 is classified as open and
+toggles to target 80, while feedback above 50 is classified as open and
 toggles to target 0. There is no hysteresis or unclassified transition range.
 
 Commands use the official `sensor_msgs/msg/JointState.position[0]` interface:
@@ -416,8 +416,13 @@ Commands use the official `sensor_msgs/msg/JointState.position[0]` interface:
 /motion_target/target_position_gripper_right
 ```
 
-The selected target is repeated at 30 Hz until feedback confirms completion or
-the 3-second timeout expires. Leaving mode 0 cancels an unfinished command.
+After the first valid feedback sample, both absolute targets are published
+continuously at 30 Hz so every dataset frame has a gripper action. Closed feedback
+initializes target 0 and open feedback initializes target 80. A mode-0 rising edge
+toggles 0/80; reaching the target ends only the in-flight transition, not the hold
+publication. Leaving mode 0 cancels an unfinished transition but retains the last
+hold target. On a 3-second transition timeout, the target falls back to the latest
+feedback-derived stable state and continuous publication remains active.
 `dry_run=true` and `motion_enabled=false` preserve all detection/status logic
 but suppress the official command topics. Thresholds, targets, freshness,
 rate, and timeout are configurable with the `R1PRO_GRIPPER_*` variables in

@@ -20,7 +20,7 @@ class RealGripperAdapter(Node):
             "closed_threshold": 50.0,
             "open_threshold": 50.0,
             "closed_target": 0.0,
-            "open_target": 100.0,
+            "open_target": 80.0,
             "feedback_timeout_sec": 0.25,
             "command_rate_hz": 30.0,
             "command_timeout_sec": 3.0,
@@ -115,7 +115,7 @@ class RealGripperAdapter(Node):
                     and previous_rejection != "command_timeout"):
                 self.get_logger().error(
                     f"\033[91m[GRIPPER-{side.upper()}] command timed out; "
-                    "publishing stopped\033[0m")
+                    "falling back to the latest feedback-derived hold target\033[0m")
             if target is None or self.dry_run or not self.motion_enabled:
                 continue
             self.command_publishers[side].publish(self.command_message(target))

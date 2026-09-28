@@ -12,8 +12,11 @@ from r1pro_real_bridge.gripper_adapter import RealGripperAdapter
 from r1pro_real_bridge.vr_target_bridge import RealVrTargetBridge
 
 class Publisher:
-    def publish(self, _message):
-        pass
+    def __init__(self):
+        self.messages = []
+
+    def publish(self, message):
+        self.messages.append(message)
 
 with patch.object(Node, "__init__", return_value=None), \
      patch.object(RealVrTargetBridge, "declare_parameter"), \
@@ -36,7 +39,7 @@ parameter_values = {
     "closed_threshold": 50.0,
     "open_threshold": 50.0,
     "closed_target": 0.0,
-    "open_target": 100.0,
+    "open_target": 80.0,
     "feedback_timeout_sec": 0.25,
     "command_rate_hz": 30.0,
     "command_timeout_sec": 3.0,
@@ -53,5 +56,16 @@ with patch.object(Node, "__init__", return_value=None), \
 
 assert set(grippers.controllers) == {"left", "right"}
 assert set(grippers.command_publishers) == {"left", "right"}
-print("Gripper adapter node construction OK")
+assert all(controller.open_target == 80.0 for controller in grippers.controllers.values())
+
+grippers.motion_enabled = True
+grippers.dry_run = False
+grippers.controllers["left"].observe_feedback(40.0, 1.0)
+grippers.controllers["right"].observe_feedback(60.0, 1.0)
+grippers.command_message = lambda target: target
+grippers.publish_status = lambda: None
+grippers.publish_commands()
+assert grippers.command_publishers["left"].messages == [0.0]
+assert grippers.command_publishers["right"].messages == [80.0]
+print("Gripper adapter node construction and continuous hold publishing OK")
 PY
