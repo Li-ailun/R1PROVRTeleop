@@ -10,7 +10,7 @@ namespace ocs2::mobile_manipulator
     BodyWorkspaceConstraint::BodyWorkspaceConstraint(
         const EndEffectorKinematics<scalar_t>& kinematics,
         vector3_t lowerBound, vector3_t upperBound,
-        size_t baseYawStateIndex)
+        std::optional<size_t> baseYawStateIndex)
         : StateConstraint(ConstraintOrder::Linear),
           lowerBound_(std::move(lowerBound)),
           upperBound_(std::move(upperBound)),
@@ -73,7 +73,7 @@ namespace ocs2::mobile_manipulator
         {
             throw std::runtime_error("Body workspace kinematics did not return body and base positions");
         }
-        const vector3_t relative = worldToBaseRotation(state(baseYawStateIndex_)) *
+        const vector3_t relative = worldToBaseRotation(baseYawStateIndex_ ? state(*baseYawStateIndex_) : 0.0) *
                                    (positions[0] - positions[1]);
         vector_t value(6);
         value.head<3>() = relative - lowerBound_;
@@ -92,12 +92,15 @@ namespace ocs2::mobile_manipulator
             throw std::runtime_error("Body workspace kinematics did not return body and base positions");
         }
 
-        const scalar_t yaw = state(baseYawStateIndex_);
+        const scalar_t yaw = baseYawStateIndex_ ? state(*baseYawStateIndex_) : 0.0;
         const matrix3_t rotation = worldToBaseRotation(yaw);
         const vector3_t worldDelta = positions[0].f - positions[1].f;
         const vector3_t relative = rotation * worldDelta;
         matrix_t jacobian = rotation * (positions[0].dfdx - positions[1].dfdx);
-        jacobian.col(baseYawStateIndex_) += worldToBaseRotationDerivative(yaw) * worldDelta;
+        if (baseYawStateIndex_)
+        {
+            jacobian.col(*baseYawStateIndex_) += worldToBaseRotationDerivative(yaw) * worldDelta;
+        }
 
         VectorFunctionLinearApproximation approximation(6, state.rows(), 0);
         approximation.f.head<3>() = relative - lowerBound_;

@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.14)
+project(r1pro_fixed_base_checks LANGUAGES CXX)
+find_package(ocs2_mobile_manipulator REQUIRED)
+add_executable(check_three_targets check_three_targets.cpp)
+target_link_libraries(check_three_targets PRIVATE ${ocs2_mobile_manipulator_TARGETS})
+target_compile_features(check_three_targets PRIVATE cxx_std_17)

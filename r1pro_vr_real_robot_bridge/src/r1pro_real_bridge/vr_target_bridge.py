@@ -6,13 +6,13 @@ import os
 import time
 from pathlib import Path
 
-import rclpy
 from geometry_msgs.msg import Pose, PoseStamped
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool, String
 from teleoperation_msg_ros2.msg import VrPose
 
+from .ros_runtime import run_node
 from .core import TargetReadyDelay
 
 
@@ -320,16 +320,7 @@ class RealVrTargetBridge(Node):
 
 
 def main():
-    rclpy.init()
-    node = RealVrTargetBridge()
-    try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    run_node(RealVrTargetBridge)
 
 
 if __name__ == "__main__":

@@ -3,10 +3,11 @@
 import os
 import signal
 
-import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool
+
+from .ros_runtime import run_node
 
 
 STOP_QOS = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -49,16 +50,7 @@ class Ocs2EmergencyStopWatchdog(Node):
 
 
 def main():
-    rclpy.init()
-    node = Ocs2EmergencyStopWatchdog()
-    try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    run_node(Ocs2EmergencyStopWatchdog)
 
 
 if __name__ == "__main__":

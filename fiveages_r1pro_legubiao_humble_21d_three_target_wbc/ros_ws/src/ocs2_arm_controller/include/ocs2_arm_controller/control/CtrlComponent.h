@@ -163,6 +163,14 @@ namespace ocs2::mobile_manipulator
                     "OCS2 arm dimension (" + std::to_string(model_info.armDim) +
                     ") does not match configured joint count (" + std::to_string(joint_names_.size()) + ")");
             }
+            if (base_state_dim_ == 0)
+            {
+                if (base_input_dim_ != 0 || model_info.dofNames != joint_names_)
+                {
+                    throw std::runtime_error("Fixed-base input dimension or joint order does not match robot profile");
+                }
+                RCLCPP_INFO(node_->get_logger(), "Fixed base with %zu joints, no odom or cmd_vel interfaces", joint_names_.size());
+            }
             if (base_state_dim_ > 0)
             {
                 if (base_state_dim_ != 3 || base_input_dim_ != 3)

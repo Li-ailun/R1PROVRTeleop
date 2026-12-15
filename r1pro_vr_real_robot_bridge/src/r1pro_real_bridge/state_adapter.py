@@ -3,7 +3,6 @@
 import copy
 import time
 
-import rclpy
 from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
@@ -11,7 +10,9 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, String
 
-from .core import (MODEL_JOINT_NAMES, apply_body_to_base_translation,
+from .ros_runtime import run_node
+from .core import (FIXED_JOINT_COMMAND, FIXED_JOINT_STATE, FreshnessPolicy,
+                   MODEL_JOINT_NAMES, apply_body_to_base_translation,
                    assemble_model_state, to_topic_hardware_state,
                    yaw_from_quaternion)
 
@@ -32,20 +33,25 @@ class RealStateAdapter(Node):
         if self.rate <= 0.0 or self.timeout <= 0.0:
             raise ValueError("publish_rate_hz and state_timeout must be positive")
 
-        self.samples = {name: None for name in ("odom", "torso", "left", "right")}
+        self.declare_parameter("fixed_base", False)
+        self.fixed_base = bool(self.get_parameter("fixed_base").value)
+        self.samples = dict.fromkeys(FreshnessPolicy(fixed_base=self.fixed_base).state_names)
         self.arrivals = {name: None for name in self.samples}
-        self.odom_pub = self.create_publisher(Odometry, "/r1pro/real/odom", 10)
+        if not self.fixed_base:
+            self.odom_pub = self.create_publisher(Odometry, "/r1pro/real/odom", 10)
         self.normalized_pub = self.create_publisher(JointState, "/r1pro/real/joint_states", 10)
         # Internal compatibility port consumed by the unchanged model Xacro.
-        self.hardware_pub = self.create_publisher(JointState, "/isaac/joint_states", 10)
+        state_port = FIXED_JOINT_STATE if self.fixed_base else "/isaac/joint_states"
+        self.hardware_pub = self.create_publisher(JointState, state_port, 10)
         self.ready_pub = self.create_publisher(Bool, "/r1pro/real/state_ready", 1)
         description_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.control_description_pub = self.create_publisher(
             String, "/r1pro/real/control_robot_description", description_qos)
         self.description_forwarded = False
 
-        self.create_subscription(Odometry, "/localization/odom_results",
-                                 lambda msg: self._store("odom", msg), qos_profile_sensor_data)
+        if not self.fixed_base:
+            self.create_subscription(Odometry, "/localization/odom_results",
+                                     lambda msg: self._store("odom", msg), qos_profile_sensor_data)
         self.create_subscription(JointState, "/hdas/feedback_torso",
                                  lambda msg: self._store("torso", msg), qos_profile_sensor_data)
         self.create_subscription(JointState, "/hdas/feedback_arm_left",
@@ -63,6 +69,16 @@ class RealStateAdapter(Node):
                 "Refusing robot_description without <ros2_control> for controller_manager",
                 throttle_duration_sec=1.0)
             return
+        if self.fixed_base:
+            # Rewrite only the hardware ports in the local control description.
+            data = message.data
+            for old, new in (("/isaac/joint_states", FIXED_JOINT_STATE),
+                             ("/isaac/joint_command", FIXED_JOINT_COMMAND)):
+                if data.count(f">{old}<") != 1:
+                    self.get_logger().error(f"Missing or ambiguous hardware port {old}")
+                    return
+                data = data.replace(f">{old}<", f">{new}<")
+            message = String(data=data)
         self.control_description_pub.publish(message)
         if not self.description_forwarded:
             self.get_logger().info(
@@ -115,20 +131,12 @@ class RealStateAdapter(Node):
         hardware = copy.deepcopy(normalized)
         hardware.position = list(to_topic_hardware_state(positions))
         self.hardware_pub.publish(hardware)
-        self.odom_pub.publish(self.normalized_odom(self.samples["odom"]))
+        if not self.fixed_base:
+            self.odom_pub.publish(self.normalized_odom(self.samples["odom"]))
 
 
 def main():
-    rclpy.init()
-    node = RealStateAdapter()
-    try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    run_node(RealStateAdapter)
 
 
 if __name__ == "__main__":

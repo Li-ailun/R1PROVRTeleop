@@ -548,11 +548,25 @@ namespace ocs2::mobile_manipulator
         // Update observation time to current time
         observation_.time = node_->now().seconds();
 
-        // Use last sent joint positions for initial state (avoids jumps when entering OCS2 state)
-        for (size_t i = 0; i < joint_names_.size() && i < ctrl_interfaces_.last_sent_joint_positions_.size(); ++i)
+        if (base_state_dim_ == 0)
         {
-            observation_.state[static_cast<Eigen::Index>(base_state_dim_ + i)] =
-                ctrl_interfaces_.last_sent_joint_positions_[i];
+            // The fixed-base hardware bridge owns external HOLD/reset targets.
+            // updateObservation() ran this cycle. Seed the internal hold while
+            // waiting for a new policy from those same measured joint positions.
+            for (size_t i = 0; i < joint_names_.size(); ++i)
+            {
+                ctrl_interfaces_.setJointPositionCommand(i, observation_.state[static_cast<Eigen::Index>(i)]);
+            }
+            cached_last_action_ = observation_.state;
+        }
+        else
+        {
+            // Preserve the mobile controller's last-command handover.
+            for (size_t i = 0; i < joint_names_.size() && i < ctrl_interfaces_.last_sent_joint_positions_.size(); ++i)
+            {
+                observation_.state[static_cast<Eigen::Index>(base_state_dim_ + i)] =
+                    ctrl_interfaces_.last_sent_joint_positions_[i];
+            }
         }
 
         // Freeze the posture reference at the actual HOLD pose for this OCS2
@@ -560,13 +574,15 @@ namespace ocs2::mobile_manipulator
         // observe the new snapshot before the first solve starts.
         interface_->setPostureNominalState(observation_.state);
         interface_->captureElbowDirectionReference(observation_.state, observation_.time);
-        if (auto reference = interface_->getDynamicBaseReference(); reference && observation_.state.size() >= 3)
+        if (auto reference = interface_->getDynamicBaseReference(); reference && base_state_dim_ == 3)
         {
             reference->initialize(observation_.state.head<3>(), observation_.time);
             body_target_previous_valid_ = false;
         }
         RCLCPP_INFO(node_->get_logger(),
-                    "Captured current 21D state as this OCS2 session's posture nominal and elbow entry reference, plus dynamic base hold point");
+                    "Captured current %zuD state as this OCS2 session's posture nominal and elbow entry reference%s",
+                    interface_->getManipulatorModelInfo().stateDim,
+                    interface_->getDynamicBaseReference() ? ", plus dynamic base hold point" : "");
 
         TargetTrajectories target_trajectories;
 

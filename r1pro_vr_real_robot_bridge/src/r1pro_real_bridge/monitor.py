@@ -4,7 +4,6 @@ import math
 import os
 import time
 
-import rclpy
 from geometry_msgs.msg import Pose, PoseStamped, Twist, TwistStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
@@ -13,7 +12,8 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, Int32, String
 from teleoperation_msg_ros2.msg import VrPose
 
-from .core import (MODEL_JOINT_NAMES, VrHeadMotionTracker,
+from .ros_runtime import run_node
+from .core import (FIXED_JOINT_COMMAND, UPPER_STATUS_GROUPS, MODEL_JOINT_NAMES, VrHeadMotionTracker,
                    from_topic_hardware_command, positions_in_name_order)
 
 
@@ -206,6 +206,9 @@ def base_command_diagnostic_text(raw, sent, motion, raw_age, sent_age):
 class Monitor(Node):
     def __init__(self):
         super().__init__("r1pro_real_bridge_monitor")
+        self.declare_parameter("fixed_base", False)
+        self.fixed_base = bool(self.get_parameter("fixed_base").value)
+        self.status_groups = UPPER_STATUS_GROUPS if self.fixed_base else UPPER_STATUS_GROUPS + ("chassis",)
         self.values = {}
         self.stamps = {}
         self.joint_commands = {}
@@ -226,11 +229,13 @@ class Monitor(Node):
             float(os.environ.get("R1PRO_STALL_ERROR_DEG", "5.0")),
             float(os.environ.get("R1PRO_STALL_VELOCITY_RAD_S", "0.02")),
             float(os.environ.get("R1PRO_STALL_DURATION_SEC", "1.0")))
-        self.create_subscription(Odometry, "/r1pro/real/odom",
-                                 lambda m: self.store("odom", m), 10)
+        if not self.fixed_base:
+            self.create_subscription(Odometry, "/r1pro/real/odom",
+                                     lambda m: self.store("odom", m), 10)
         self.create_subscription(JointState, "/r1pro/real/joint_states",
                                  self.normalized_joint_cb, 10)
-        self.create_subscription(JointState, "/isaac/joint_command",
+        command_port = FIXED_JOINT_COMMAND if self.fixed_base else "/isaac/joint_command"
+        self.create_subscription(JointState, command_port,
                                  self.ocs_joint_command_cb, 10)
         self.create_subscription(VrPose, "/vr_pose", self.vr_cb, 10)
         command_topics = {
@@ -252,12 +257,13 @@ class Monitor(Node):
                 JointState, topic,
                 lambda m, g=group, n=names: self.feedback_joint_cb(g, n, m),
                 qos_profile_sensor_data)
-        self.create_subscription(TwistStamped, "/motion_target/target_speed_chassis",
-                                 lambda m: self.store("base_cmd", m), 10)
-        self.create_subscription(Twist, "/cmd_vel",
-                                 lambda m: self.store("base_raw", m), 10)
-        self.create_subscription(String, "/r1pro/real/base_motion_state",
-                                 lambda m: self.store("base_motion", m), 10)
+        if not self.fixed_base:
+            self.create_subscription(TwistStamped, "/motion_target/target_speed_chassis",
+                                     lambda m: self.store("base_cmd", m), 10)
+            self.create_subscription(Twist, "/cmd_vel",
+                                     lambda m: self.store("base_raw", m), 10)
+            self.create_subscription(String, "/r1pro/real/base_motion_state",
+                                     lambda m: self.store("base_motion", m), 10)
         self.create_subscription(String, "/r1pro/real/body_gate_state",
                                  lambda m: self.store("body_gate", m), 10)
         self.create_subscription(String, "/r1pro/real/gate_state",
@@ -316,7 +322,7 @@ class Monitor(Node):
                 "hdas_msg unavailable locally; status/temperature payloads cannot "
                 f"be decoded ({error}). Joint stall diagnostics remain active.")
             return False
-        for group in ("torso", "arm_left", "arm_right", "chassis"):
+        for group in self.status_groups:
             self.create_subscription(
                 FeedbackStatus, f"/hdas/feedback_status_{group}",
                 lambda m, g=group: self.store(f"status_{g}", m),
@@ -422,9 +428,9 @@ class Monitor(Node):
         body_orientation = "BODY_RPY=--"
         body_current = self.values.get("body_current")
         body_target = self.values.get("body_target")
-        if odom is not None and body_current is not None and body_target is not None:
+        if (self.fixed_base or odom is not None) and body_current is not None and body_target is not None:
             diagnostics = body_orientation_diagnostics(
-                quaternion_tuple(odom.pose.pose.orientation),
+                (0., 0., 0., 1.) if self.fixed_base else quaternion_tuple(odom.pose.pose.orientation),
                 quaternion_tuple(body_target.orientation),
                 quaternion_tuple(body_current.orientation),
             )
@@ -439,11 +445,13 @@ class Monitor(Node):
                 f"base_yaw={diagnostics['base_yaw_deg']:+.1f}deg "
                 f"link4-base={diagnostics['link4_relative_base_yaw_deg']:+.1f}deg "
                 f"target-link4={diagnostics['target_link4_yaw_error_deg']:+.1f}deg")
-        print(f"[REAL21D] gate={gate} fsm={fsm} targets_ready={targets_ready} "
-              f"odom={pose}/{self.age('odom', now)} "
-              f"joints_age={self.age('joints', now)} grippers=({grippers}) "
-              f"base_raw={raw_velocity} base_sent={velocity}/"
-              f"{self.age('base_cmd', now)} base_motion={base_motion} "
+        label = "REAL18D" if self.fixed_base else "REAL21D"
+        base_text = "" if self.fixed_base else (
+            f"odom={pose}/{self.age('odom', now)} "
+            f"base_raw={raw_velocity} base_sent={velocity}/"
+            f"{self.age('base_cmd', now)} base_motion={base_motion} ")
+        print(f"[{label}] gate={gate} fsm={fsm} targets_ready={targets_ready} "
+              f"joints_age={self.age('joints', now)} grippers=({grippers}) {base_text}"
               f"torso={torso} EE({' '.join(errors)}) {body_orientation}", flush=True)
         body_gate = getattr(self.values.get("body_gate"), "data", "--")
         print(f"[BODY_GATE] {body_gate}/{self.age('body_gate', now)}", flush=True)
@@ -463,13 +471,14 @@ class Monitor(Node):
         elif safety_state in ("PAUSED", "REARMING", "RESETTING"):
             safety_text = f"\033[93m{safety_text}\033[0m"
         print(safety_text, flush=True)
-        raw_values = None if raw is None else (
-            raw.linear.x, raw.linear.y, raw.angular.z)
-        sent_values = None if cmd is None else (
-            cmd.twist.linear.x, cmd.twist.linear.y, cmd.twist.angular.z)
-        print(base_command_diagnostic_text(
-            raw_values, sent_values, base_motion,
-            self.age("base_raw", now), self.age("base_cmd", now)), flush=True)
+        if not self.fixed_base:
+            raw_values = None if raw is None else (
+                raw.linear.x, raw.linear.y, raw.angular.z)
+            sent_values = None if cmd is None else (
+                cmd.twist.linear.x, cmd.twist.linear.y, cmd.twist.angular.z)
+            print(base_command_diagnostic_text(
+                raw_values, sent_values, base_motion,
+                self.age("base_raw", now), self.age("base_cmd", now)), flush=True)
 
         tracking = joint_tracking_snapshot(
             self.joint_commands, self.joint_measured,
@@ -522,7 +531,7 @@ class Monitor(Node):
 
         status_items = []
         if self.health_message_support:
-            for group in ("torso", "arm_left", "arm_right", "chassis"):
+            for group in self.status_groups:
                 message = self.values.get(f"status_{group}")
                 status_items.append(
                     f"{group}=--" if message is None else
@@ -549,8 +558,9 @@ class Monitor(Node):
             f"{group}=cmd:{self.age(f'command_{group}', now)}/"
             f"fb:{self.age(f'feedback_{group}', now)}"
             for group in ("torso", "left", "right"))
+        twist_text = "" if self.fixed_base else f"base_actual={actual_twist} "
         print(f"[HEALTH] {tracking_text} {ocs_text} {stall_text} "
-              f"base_actual={actual_twist} ages=({source_ages}) {health_text} "
+              f"{twist_text}ages=({source_ages}) {health_text} "
               f"{fault_text}",
               flush=True)
         if self.latest_vr_head is None:
@@ -576,16 +586,7 @@ class Monitor(Node):
 
 
 def main():
-    rclpy.init()
-    node = Monitor()
-    try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    run_node(Monitor)
 
 
 if __name__ == "__main__":

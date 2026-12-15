@@ -2,11 +2,12 @@
 
 import time
 
-import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 from teleoperation_msg_ros2.msg import VrPose
+
+from .ros_runtime import run_node
 
 from .gripper_core import GripperToggleController
 
@@ -123,16 +124,7 @@ class RealGripperAdapter(Node):
 
 
 def main():
-    rclpy.init()
-    node = RealGripperAdapter()
-    try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    run_node(RealGripperAdapter)
 
 
 if __name__ == "__main__":

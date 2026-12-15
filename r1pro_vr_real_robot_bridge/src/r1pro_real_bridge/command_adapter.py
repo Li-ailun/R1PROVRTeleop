@@ -5,7 +5,6 @@ import math
 import time
 from dataclasses import asdict
 
-import rclpy
 from geometry_msgs.msg import Twist, TwistStamped
 from hdas_msg.msg import FeedbackStatus
 from rclpy.node import Node
@@ -14,7 +13,9 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, Int32, String
 from teleoperation_msg_ros2.msg import VrPose
 
+from .ros_runtime import run_node
 from .core import (BaseMotionHysteresis, DisconnectButtonController,
+                   FIXED_JOINT_COMMAND, UPPER_STATUS_GROUPS,
                    FreshnessPolicy, HardwareBlockageLatch,
                    JointStepGuard,
                    MODEL_JOINT_NAMES,
@@ -37,6 +38,8 @@ FSM_QOS = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 class RealCommandAdapter(Node):
     def __init__(self):
         super().__init__("r1pro_real_command_adapter")
+        self.declare_parameter("fixed_base", False)
+        self.fixed_base = bool(self.get_parameter("fixed_base").value)
         self.declare_parameter("motion_enabled", False)
         self.declare_parameter("dry_run", True)
         self.declare_parameter("state_timeout", 0.25)
@@ -48,19 +51,20 @@ class RealCommandAdapter(Node):
         self.declare_parameter("reset_timeout_sec", 15.0)
         self.declare_parameter("reset_max_speed_deg_s", 20.0)
         self.declare_parameter("ocs_rearm_settle_sec", 0.0)
-        self.declare_parameter("base_release_linear_mps", 0.070)
-        self.declare_parameter("base_release_angular_rps", 0.08)
-        self.declare_parameter("base_release_duration_sec", 0.10)
-        self.declare_parameter("base_stop_linear_mps", 0.060)
-        self.declare_parameter("base_stop_angular_rps", 0.050)
-        self.declare_parameter("base_stop_duration_sec", 0.15)
+        if not self.fixed_base:
+            self.declare_parameter("base_release_linear_mps", 0.070)
+            self.declare_parameter("base_release_angular_rps", 0.08)
+            self.declare_parameter("base_release_duration_sec", 0.10)
+            self.declare_parameter("base_stop_linear_mps", 0.060)
+            self.declare_parameter("base_stop_angular_rps", 0.050)
+            self.declare_parameter("base_stop_duration_sec", 0.15)
         self.declare_parameter("safety_history_sec", 10.0)
         self.declare_parameter("safety_log_dir", "logs/safety")
         self.motion_enabled = bool(self.get_parameter("motion_enabled").value)
         self.dry_run = bool(self.get_parameter("dry_run").value)
         self.policy = FreshnessPolicy(
             float(self.get_parameter("state_timeout").value),
-            float(self.get_parameter("command_timeout").value))
+            float(self.get_parameter("command_timeout").value), fixed_base=self.fixed_base)
         rate = float(self.get_parameter("publish_rate_hz").value)
         self.safety_history = SafetyHistoryRecorder(
             str(self.get_parameter("safety_log_dir").value),
@@ -75,19 +79,20 @@ class RealCommandAdapter(Node):
             float(self.get_parameter("reset_max_speed_deg_s").value))
         self.ocs_rearm = OcsRearmGate(
             float(self.get_parameter("ocs_rearm_settle_sec").value))
-        self.base_motion_filter = BaseMotionHysteresis(
-            release_linear_mps=float(
-                self.get_parameter("base_release_linear_mps").value),
-            release_angular_rps=float(
-                self.get_parameter("base_release_angular_rps").value),
-            release_duration_sec=float(
-                self.get_parameter("base_release_duration_sec").value),
-            stop_linear_mps=float(
-                self.get_parameter("base_stop_linear_mps").value),
-            stop_angular_rps=float(
-                self.get_parameter("base_stop_angular_rps").value),
-            stop_duration_sec=float(
-                self.get_parameter("base_stop_duration_sec").value))
+        if not self.fixed_base:
+            self.base_motion_filter = BaseMotionHysteresis(
+                release_linear_mps=float(
+                    self.get_parameter("base_release_linear_mps").value),
+                release_angular_rps=float(
+                    self.get_parameter("base_release_angular_rps").value),
+                release_duration_sec=float(
+                    self.get_parameter("base_release_duration_sec").value),
+                stop_linear_mps=float(
+                    self.get_parameter("base_stop_linear_mps").value),
+                stop_angular_rps=float(
+                    self.get_parameter("base_stop_angular_rps").value),
+                stop_duration_sec=float(
+                    self.get_parameter("base_stop_duration_sec").value))
         self.state_stamps = {}
         self.command_stamps = {}
         self.fsm_state = None
@@ -117,8 +122,9 @@ class RealCommandAdapter(Node):
             group: {"position": [], "velocity": [], "effort": []}
             for group in ("torso", "left", "right")}
 
-        self.base_pub = self.create_publisher(
-            TwistStamped, "/motion_target/target_speed_chassis", 10)
+        if not self.fixed_base:
+            self.base_pub = self.create_publisher(
+                TwistStamped, "/motion_target/target_speed_chassis", 10)
         self.torso_pub = self.create_publisher(
             JointState, "/motion_target/target_joint_state_torso", 10)
         self.left_pub = self.create_publisher(
@@ -138,11 +144,14 @@ class RealCommandAdapter(Node):
             String, "/r1pro/real/safety/state", FSM_QOS)
         self.safety_reason_pub = self.create_publisher(
             String, "/r1pro/real/safety/reason", FSM_QOS)
-        self.base_motion_state_pub = self.create_publisher(
-            String, "/r1pro/real/base_motion_state", 1)
+        if not self.fixed_base:
+            self.base_motion_state_pub = self.create_publisher(
+                String, "/r1pro/real/base_motion_state", 1)
         self.fsm_command_pub = self.create_publisher(Int32, "/fsm_command", 10)
-        self.create_subscription(JointState, "/isaac/joint_command", self.command_cb, 10)
-        self.create_subscription(Twist, "/cmd_vel", self.base_cb, 10)
+        command_port = FIXED_JOINT_COMMAND if self.fixed_base else "/isaac/joint_command"
+        self.create_subscription(JointState, command_port, self.command_cb, 10)
+        if not self.fixed_base:
+            self.create_subscription(Twist, "/cmd_vel", self.base_cb, 10)
         self.create_subscription(JointState, "/r1pro/real/joint_states", self.measured_cb, 10)
         self.create_subscription(Bool, "/r1pro/real/state_ready", self.ready_cb, 10)
         self.create_subscription(Int32, "/fsm_state", self.fsm_cb, FSM_QOS)
@@ -156,7 +165,8 @@ class RealCommandAdapter(Node):
         self.create_subscription(
             String, "/r1pro/real/safety/stop_request",
             self.stop_request_cb, FSM_QOS)
-        for component in ("torso", "arm_left", "arm_right", "chassis"):
+        groups = UPPER_STATUS_GROUPS if self.fixed_base else UPPER_STATUS_GROUPS + ("chassis",)
+        for component in groups:
             self.create_subscription(
                 FeedbackStatus, f"/hdas/feedback_status_{component}",
                 lambda msg, name=component: self.hardware_status_cb(name, msg),
@@ -194,7 +204,7 @@ class RealCommandAdapter(Node):
                 "\033[91m[HARDWARE ERROR] PERMANENT HOLD LATCHED: "
                 f"component={event.component} joint={event.joint} "
                 f"error_code={event.error_code} description={descriptions}; "
-                "OCS2 forced to FSM=2, chassis zeroed, measured upper-body hold "
+                "OCS2 forced to FSM=2, measured upper-body hold "
                 "selected. Restart the real bridge only after inspecting and "
                 "clearing the physical/driver fault.\033[0m")
             reason = (
@@ -214,7 +224,7 @@ class RealCommandAdapter(Node):
         errors = None
         if command is not None and measured is not None:
             errors = [target - actual for target, actual in zip(command, measured)]
-        self.safety_history.append({
+        snapshot = {
             "monotonic_sec": float(now),
             "wall_time_sec": time.time(),
             "fsm_state": self.fsm_state,
@@ -228,12 +238,14 @@ class RealCommandAdapter(Node):
             "joint_measured_rad": measured,
             "joint_error_rad": errors,
             "raw_feedback": copy.deepcopy(self.raw_feedback),
-            "base_raw": [self.latest_base.linear.x, self.latest_base.linear.y,
-                         self.latest_base.angular.z],
-            "base_sent": list(self.last_sent_base),
-            "base_motion_state": self.base_motion_filter.state,
             "vr_head": self.latest_vr_head,
-        })
+        }
+        if not self.fixed_base:
+            snapshot.update(
+                base_raw=[self.latest_base.linear.x, self.latest_base.linear.y, self.latest_base.angular.z],
+                base_sent=list(self.last_sent_base),
+                base_motion_state=self.base_motion_filter.state)
+        self.safety_history.append(snapshot)
 
     def command_cb(self, msg):
         try:
@@ -244,6 +256,8 @@ class RealCommandAdapter(Node):
             self.get_logger().error(str(error), throttle_duration_sec=1.0)
 
     def base_cb(self, msg):
+        if self.fixed_base:
+            return
         self.latest_base = msg
         self.command_stamps["base"] = time.monotonic()
 
@@ -259,7 +273,7 @@ class RealCommandAdapter(Node):
     def ready_cb(self, msg):
         now = time.monotonic()
         if msg.data:
-            for name in ("odom", "torso", "left", "right"):
+            for name in self.policy.state_names:
                 self.state_stamps[name] = now
         else:
             self.state_stamps.clear()
@@ -287,14 +301,14 @@ class RealCommandAdapter(Node):
             self.request_safety_stop(
                 "operator_ocs_shutdown", now,
                 "\033[91m[OPERATOR STOP] right_disconnect_pressed rising edge: "
-                "OCS2 termination requested; measured upper-body HOLD and zero "
-                "base remain latched until the process is manually restarted.\033[0m")
+                "OCS2 termination requested; measured upper-body HOLD "
+                "remains latched until the process is manually restarted.\033[0m")
         elif pause_toggled and not self.safety_arbiter.stopped:
             if paused:
                 self.request_safety_pause("left_disconnect", now)
                 self.get_logger().warning(
                     "\033[93m[OPERATOR PAUSE] left_disconnect_pressed rising edge: "
-                    "OCS2 switched to HOLD; measured upper-body pose and zero base "
+                    "OCS2 switched to HOLD; measured upper-body pose "
                     "will be published continuously.\033[0m")
             else:
                 self.request_safety_resume("left_disconnect", now)
@@ -320,8 +334,8 @@ class RealCommandAdapter(Node):
                     "\033[91m[VR TRACKING FAILURE] BOTH HANDS REPORTED THE "
                     "INVALID ZERO-POSE SENTINEL FOR THREE FRAMES: "
                     f"source={freeze.source} pose=[{pose_text}] reason={reason}; "
-                    "OCS2 termination requested, measured upper-body HOLD and zero "
-                    "base latched until manual restart.\033[0m")
+                    "OCS2 termination requested, measured upper-body HOLD "
+                    "latched until manual restart.\033[0m")
         try:
             self.latest_vr_head = self.vr_head_tracker.update(
                 msg.head_position, msg.head_quaternion, new_mode)
@@ -371,8 +385,8 @@ class RealCommandAdapter(Node):
         self.publish_fsm_command(2, now, force=True)
         self.get_logger().warning(
             "\033[93m[RESET] need_reset_to_init rising edge: entering exclusive "
-            "RESETTING; OCS2 switched to HOLD, commands blocked and base zero "
-            f"selected; reset ramp={math.degrees(self.reset_max_speed_rad_s):g} "
+            "RESETTING; OCS2 switched to HOLD, OCS2 commands blocked, "
+            f"reset ramp={math.degrees(self.reset_max_speed_rad_s):g} "
             "deg/s\033[0m")
         return True
 
@@ -510,7 +524,7 @@ class RealCommandAdapter(Node):
             f"delta={violation.delta_deg:.3f} deg "
             f"threshold={violation.threshold_deg:.3f} deg reason={reason}; "
             "complete torso+left+right frame rejected, measured-position HOLD "
-            "and base zero selected. Manual process restart is required.\033[0m")
+            "selected. Manual process restart is required.\033[0m")
         return self.request_safety_stop(
             reason, now, log_message=log_message)
 
@@ -557,6 +571,8 @@ class RealCommandAdapter(Node):
         return msg
 
     def publish_zero_base(self):
+        if self.fixed_base:
+            return
         self.base_motion_filter.force_stop()
         self.publish_base_motion_state()
         msg = TwistStamped()
@@ -639,12 +655,8 @@ class RealCommandAdapter(Node):
         # the first command generated by the fresh FSM=3 session that is safe
         # relative to the latest measurement.  Unsafe startup frames remain
         # blocked without consuming the runtime joint-step latch.
-        initial_command_fresh = (
-            self.ocs_rearm.fsm3_since is not None
-            and self.command_stamps.get("joints", -math.inf)
-            > self.ocs_rearm.fsm3_since
-            and self.command_stamps.get("base", -math.inf)
-            > self.ocs_rearm.fsm3_since)
+        initial_command_fresh = self.policy.commands_after(
+            self.command_stamps, self.ocs_rearm.fsm3_since)
         initial_violation = None
         initial_command_safe = False
         if (self.ocs_rearm.blocks_commands and initial_command_fresh
@@ -794,6 +806,8 @@ class RealCommandAdapter(Node):
             if decision.state == "ACTIVE":
                 self.joint_step_guard.commit(self.latest_command)
 
+        if self.fixed_base:
+            return
         if decision is None or decision.zero_base:
             self.publish_zero_base()
             return
@@ -825,16 +839,7 @@ class RealCommandAdapter(Node):
 
 
 def main():
-    rclpy.init()
-    node = RealCommandAdapter()
-    try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    run_node(RealCommandAdapter)
 
 
 if __name__ == "__main__":

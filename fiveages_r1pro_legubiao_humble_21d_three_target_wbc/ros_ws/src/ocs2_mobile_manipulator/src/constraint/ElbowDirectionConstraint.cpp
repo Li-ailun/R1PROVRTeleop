@@ -130,7 +130,7 @@ namespace ocs2::mobile_manipulator
         vector3_t rightNaturalReferenceInBase,
         ElbowDirectionParameters parameters,
         std::shared_ptr<ElbowDirectionReference> reference,
-        size_t baseYawStateIndex)
+        std::optional<size_t> baseYawStateIndex)
         : StateConstraint(ConstraintOrder::Linear),
           frameNames_(std::move(frameNames)),
           modelInfo_(std::move(modelInfo)),
@@ -236,7 +236,7 @@ namespace ocs2::mobile_manipulator
         const auto positions = framePositions(preComputation);
         const auto left = computeElbowDirectionGeometry(positions[0], positions[1], positions[2], parameters_);
         const auto right = computeElbowDirectionGeometry(positions[3], positions[4], positions[5], parameters_);
-        const matrix3_t rotation = baseToWorldRotation(state(baseYawStateIndex_));
+        const matrix3_t rotation = baseToWorldRotation(baseYawStateIndex_ ? state(*baseYawStateIndex_) : 0.0);
         const vector3_t leftReference = rotation * reference_->referenceInBase(
             time, true, leftNaturalReferenceInBase_, parameters_);
         const vector3_t rightReference = rotation * reference_->referenceInBase(
@@ -257,9 +257,8 @@ namespace ocs2::mobile_manipulator
 
         const auto left = elbowDirection(positions[0], positions[1], positions[2]);
         const auto right = elbowDirection(positions[3], positions[4], positions[5]);
-        const scalar_t yaw = state(baseYawStateIndex_);
+        const scalar_t yaw = baseYawStateIndex_ ? state(*baseYawStateIndex_) : 0.0;
         const matrix3_t rotation = baseToWorldRotation(yaw);
-        const matrix3_t rotationDerivative = baseToWorldRotationDerivative(yaw);
         const vector3_t leftReferenceInBase = reference_->referenceInBase(
             time, true, leftNaturalReferenceInBase_, parameters_);
         const vector3_t rightReferenceInBase = reference_->referenceInBase(
@@ -274,10 +273,14 @@ namespace ocs2::mobile_manipulator
         approximation.f.tail<3>() = right.gate * rightError;
         approximation.dfdx.topRows<3>() = left.gate * left.dfdx + leftError * left.gateDfdx;
         approximation.dfdx.bottomRows<3>() = right.gate * right.dfdx + rightError * right.gateDfdx;
-        approximation.dfdx.block<3, 1>(0, baseYawStateIndex_) -=
-            left.gate * rotationDerivative * leftReferenceInBase;
-        approximation.dfdx.block<3, 1>(3, baseYawStateIndex_) -=
-            right.gate * rotationDerivative * rightReferenceInBase;
+        if (baseYawStateIndex_)
+        {
+            const matrix3_t rotationDerivative = baseToWorldRotationDerivative(yaw);
+            approximation.dfdx.block<3, 1>(0, *baseYawStateIndex_) -=
+                left.gate * rotationDerivative * leftReferenceInBase;
+            approximation.dfdx.block<3, 1>(3, *baseYawStateIndex_) -=
+                right.gate * rotationDerivative * rightReferenceInBase;
+        }
         return approximation;
     }
 }

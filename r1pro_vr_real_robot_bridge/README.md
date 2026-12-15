@@ -1,9 +1,65 @@
 # R1 Pro VR real-robot bridge
 
-Pure ROS 2 adapter between the validated 21D three-target OCS2 controller and
-the official R1 Pro interfaces. Isaac Sim is not started or required.
+The bridge connects two three-target OCS2 profiles to R1 Pro hardware through
+ROS 2. Both run on the workstation without an Isaac Sim process.
 
-The existing WBC remains read-only and retains this definition:
+## Fixed base 18D
+
+Use the [18D three-target profile](../fiveages_r1pro_legubiao_humble_18d_three_target_wbc/README.md)
+for the torso and both arms. The grippers remain independent. Start the HDAS
+upper-body interfaces, the vendor upper-body and gripper controllers and the
+VR pose publisher. This mode has no odometry, localization, chassis feedback
+or chassis command endpoint. It does not apply a parking brake or cancel
+commands from another chassis controller. Start with a stationary base and
+no other active drive source.
+
+Run these in separate terminals from this directory. Start the bridge first.
+
+```bash
+R1PRO_REAL_DRY_RUN=true R1PRO_REAL_MOTION_ENABLED=true ./scripts/start_real_bridge_18d.sh
+```
+
+```bash
+./scripts/start_ocs2_18d.sh
+```
+
+```bash
+./scripts/monitor.sh
+```
+
+The bridge defaults to dry-run for 18D when `R1PRO_REAL_DRY_RUN` is unset.
+With motion enabled the safety checks and command gate can reach `ACTIVE`
+while dry-run suppresses all outgoing robot commands. This includes reset and
+gripper commands. In a shell where a previous setup exported a value, the
+explicit environment setting wins. Check the startup banner. To move hardware
+after commissioning, use `R1PRO_REAL_DRY_RUN=false R1PRO_REAL_MOTION_ENABLED=true`
+on the first command. Only one local bridge/controller pair can run at once.
+
+The controller tracks left and right gripper centers and `torso_link4`
+relative to the fixed base. Its state is `[torso4, left7, right7]` and its
+input contains the 18 joint velocities in that order. Each session starts
+from measured joints. The three pose references still contain 21 numbers.
+The internal joint ports are `/r1pro/real/fixed/joint_states` and
+`/r1pro/real/fixed/joint_command`. The hardware backend may also list two
+gripper joints. The adapter selects the controlled joints by name. No mobile
+base reference or velocity filter runs. All chassis behavior described below
+applies only to 21D. The monitor detects the running bridge at startup and
+prints `[REAL18D]`. Use `./scripts/monitor.sh --fixed-base` to start it first.
+
+For an offline ROS 2 verification, stop both launchers and use an empty local
+domain. This supplies synthetic upper-body feedback and VR inputs. It checks
+reset at the home pose, two mode-0 sessions, pause, the restart poses and
+the absence of chassis endpoints and outgoing robot motion.
+
+```bash
+(
+  export ROS_DOMAIN_ID=96 ROS_LOCALHOST_ONLY=1 R1PRO_REAL_DRY_RUN=true
+  source scripts/source_env.sh
+  python3 tests/check_fixed_loopback.py
+)
+```
+
+## Mobile base 21D
 
 ```text
 state = [base x, base y, base yaw, torso4, left7, right7]
@@ -14,7 +70,7 @@ The `teleoperation_msg_ros2/VrPose` definition is sourced read-only from the
 repository-local
 `/home/lixiang/PROJECT/R1PROVRTeleop/r1pro_ros_ws/install/setup.bash` by default.
 
-## Data path
+## 21D data path
 
 ```text
 localization odom + HDAS upper-body feedback
@@ -30,13 +86,13 @@ Isaac-only `right_joint2` sign conversion at both boundaries.
 ## Defaults
 
 - ROS domain: `0`, LAN discovery enabled.
-- real motion output: **disabled**.
-- dry-run mode: **enabled** (no official motion messages are published).
+- The 21D launcher defaults to **live output** with `motion_enabled=true` and `dry_run=false`.
+- The 18D launcher defaults to `motion_enabled=true` and `dry_run=true`.
 - body-to-base compensation: **disabled**.
 - controller/MPC rates remain 100/40 Hz.
 - upper-body inter-frame command limit: **8 degrees per joint**.
 - VR reset completion: every upper-body joint within **2 degrees** for
-  **0.5 seconds**, with a **15 second** timeout.
+  **0.5 seconds**, with a **30 second** timeout.
 - BodyTarget horizontal single-axis gate: **enabled**.
 
 The real VR bridge preserves its validated position and orientation mappings.
@@ -44,11 +100,12 @@ Only the already-mapped BodyTarget horizontal increments pass through the same
 single-axis gate validated in Isaac:
 
 ```text
-window = 0.15 s
-activation = 0.008 m
-enter ratio = 1.5
-hold ratio = 1.2
-release = 0.003 m
+window = 0.30 s
+activation = 0.005 m
+forward enter ratio = 1.8
+lateral enter ratio = 0.8
+hold ratio = 0.8
+release = 0.002 m
 ```
 
 Each frame may add forward/backward X or left/right Y, never both. Rejected
@@ -82,7 +139,7 @@ launcher loads the controller but intentionally does not force FSM=3.
 A `need_reset_to_init: false -> true` edge enters exclusive `RESETTING` and
 switches OCS2 to FSM HOLD before publishing the reset trajectory at the
 adapter's 100 Hz rate. The target advances at a configurable default maximum
-of 20 degrees/second instead of being sent as a single position jump:
+of 10 degrees per second. The home posture is given in radians.
 
 ```text
 torso = [0.47, -1.12, -1.24, 0.0]
@@ -97,8 +154,7 @@ re-enters mode 0. A reset timeout is a permanent safety stop requiring manual
 restart. After the three targets settle, the adapter commands a new FSM=3 OCS2
 session and waits for its first fresh command frame. The gate opens immediately
 only when all 18 joints in that frame are within the configured 8-degree limit
-of the latest measured state. Unsafe startup frames remain blocked without
-consuming the permanent runtime latch. This prevents both replaying a pre-reset
+of the latest measured state. An unsafe first frame triggers the permanent safety stop. This prevents both replaying a pre-reset
 policy and accumulating a large predicted step behind a fixed settling delay.
 In dry-run, reset state and logs operate but official motion messages are not
 published.
@@ -112,8 +168,8 @@ export R1PRO_COMPENSATE_BODY_TO_BASE=false
 export R1PRO_MAX_JOINT_STEP_DEG=8.0
 export R1PRO_RESET_TOLERANCE_DEG=2.0
 export R1PRO_RESET_STABLE_DURATION_SEC=0.5
-export R1PRO_RESET_TIMEOUT_SEC=15.0
-export R1PRO_RESET_MAX_SPEED_DEG_S=20.0
+export R1PRO_RESET_TIMEOUT_SEC=30.0
+export R1PRO_RESET_MAX_SPEED_DEG_S=10.0
 export R1PRO_VR_TARGET_READY_DELAY_SEC=0.5
 export R1PRO_REAL_BODY_HORIZONTAL_GATE_ENABLED=true
 export R1PRO_REAL_BODY_GATE_WINDOW_SEC=0.30
@@ -217,7 +273,7 @@ cd /home/lixiang/PROJECT/R1PROVRTeleop/fiveages_r1pro_legubiao_humble_21d_three_
 `start_ocs2.sh` refuses to run unless both OCS2 packages resolve to the
 canonical FiveAges install directory.
 
-## Start
+## Start the 21D bridge
 
 Prerequisites on the robot are HDAS, `chassis_control_node`,
 `localization_app_node` with `use_lidar=false`, and the VR pose publisher.

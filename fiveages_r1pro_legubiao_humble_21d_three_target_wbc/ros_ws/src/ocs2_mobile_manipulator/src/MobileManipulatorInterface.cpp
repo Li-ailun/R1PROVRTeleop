@@ -72,12 +72,28 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ocs2_mobile_manipulator/dynamics/OmniWheelBasedMobileManipulatorDynamics.h"
 
 // Boost
+#include <optional>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 
 
 namespace ocs2::mobile_manipulator
 {
+    namespace
+    {
+        // A fixed-base state starts with torso joints. Its third element is
+        // torso_joint3, so it must never contribute a base rotation or derivative.
+        std::optional<size_t> planarYawIndex(const ManipulatorModelInfo& info)
+        {
+            if (info.manipulatorModelType == ManipulatorModelType::DefaultManipulator)
+                return std::nullopt;
+            if (info.manipulatorModelType == ManipulatorModelType::OmniWheelBasedMobileManipulator ||
+                info.manipulatorModelType == ManipulatorModelType::WheelBasedMobileManipulator)
+                return 2;
+            throw std::runtime_error("Body workspace and elbow direction require a fixed or planar base");
+        }
+    }
+
     MobileManipulatorInterface::MobileManipulatorInterface(const std::string& taskFile,
                                                            const std::string& libraryFolder,
                                                            const std::string& urdfFile,
@@ -477,7 +493,8 @@ namespace ocs2::mobile_manipulator
         const auto left = geometry(0);
         const auto right = geometry(3);
 
-        const scalar_t yaw = state(2);
+        const auto yawIndex = planarYawIndex(manipulatorModelInfo_);
+        const scalar_t yaw = yawIndex ? state(*yawIndex) : 0.0;
         const scalar_t c = std::cos(yaw);
         const scalar_t s = std::sin(yaw);
         Eigen::Matrix3d worldToBase;
@@ -976,12 +993,6 @@ namespace ocs2::mobile_manipulator
         boost::property_tree::ptree pt;
         boost::property_tree::read_info(taskFile, pt);
 
-        if (manipulatorModelInfo_.manipulatorModelType !=
-            ManipulatorModelType::OmniWheelBasedMobileManipulator)
-        {
-            throw std::runtime_error("bodyWorkspace requires the 3D omni mobile-base state");
-        }
-
         std::string bodyLinkName = "torso_link4";
         Eigen::Vector3d lowerBound(-0.20, -0.25, 0.75);
         Eigen::Vector3d upperBound(0.35, 0.25, 1.20);
@@ -1005,7 +1016,7 @@ namespace ocs2::mobile_manipulator
             pinocchioInterface, mapping,
             {bodyLinkName, manipulatorModelInfo_.baseFrame});
         auto constraint = std::make_unique<BodyWorkspaceConstraint>(
-            kinematics, lowerBound, upperBound, 2);
+            kinematics, lowerBound, upperBound, planarYawIndex(manipulatorModelInfo_));
 
         std::vector<std::unique_ptr<PenaltyBase>> penalties(6);
         std::generate(penalties.begin(), penalties.end(), [&] {
@@ -1088,7 +1099,7 @@ namespace ocs2::mobile_manipulator
 
         auto constraint = std::make_unique<ElbowDirectionConstraint>(
             elbowDirectionFrames_, manipulatorModelInfo_, leftReference,
-            rightReference, parameters, elbowDirectionReferencePtr_, 2);
+            rightReference, parameters, elbowDirectionReferencePtr_, planarYawIndex(manipulatorModelInfo_));
 
         std::vector<std::unique_ptr<PenaltyBase>> penalties(6);
         std::generate_n(penalties.begin(), 3,

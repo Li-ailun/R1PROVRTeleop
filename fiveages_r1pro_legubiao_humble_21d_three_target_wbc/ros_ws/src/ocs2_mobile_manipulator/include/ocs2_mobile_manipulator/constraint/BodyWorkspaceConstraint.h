@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <ocs2_core/constraint/StateConstraint.h>
@@ -9,7 +10,7 @@
 
 namespace ocs2::mobile_manipulator
 {
-    /** Keeps a body frame inside a box expressed in the moving base frame. */
+    /** Keeps a body frame inside a box expressed in the fixed or moving base frame. */
     class BodyWorkspaceConstraint final : public StateConstraint
     {
     public:
@@ -18,7 +19,7 @@ namespace ocs2::mobile_manipulator
 
         BodyWorkspaceConstraint(const EndEffectorKinematics<scalar_t>& kinematics,
                                 vector3_t lowerBound, vector3_t upperBound,
-                                size_t baseYawStateIndex);
+                                std::optional<size_t> baseYawStateIndex);
 
         BodyWorkspaceConstraint* clone() const override
         {
@@ -42,7 +43,7 @@ namespace ocs2::mobile_manipulator
 
         vector3_t lowerBound_;
         vector3_t upperBound_;
-        size_t baseYawStateIndex_;
+        std::optional<size_t> baseYawStateIndex_;
         std::unique_ptr<EndEffectorKinematics<scalar_t>> kinematicsPtr_;
         PinocchioEndEffectorKinematics* pinocchioKinematicsPtr_ = nullptr;
     };

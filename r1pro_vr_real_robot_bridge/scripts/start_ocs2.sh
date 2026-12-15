@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/real_mode.sh"
+real_mode "$@"
 source "$ROOT/scripts/source_env.sh"
-exec 9>"$ROOT/cache/locks/ocs2.lock"
-flock -n 9 || { echo "[ERROR] Real OCS2 is already running." >&2; exit 1; }
+lock_real_mode "$ROOT/cache/locks" ocs2
 
 EXPECTED_ARM_PREFIX="$R1PRO_WBC_ROOT/ros_ws/install/ocs2_arm_controller"
 EXPECTED_MOBILE_PREFIX="$R1PRO_WBC_ROOT/ros_ws/install/ocs2_mobile_manipulator"
@@ -29,33 +30,48 @@ if [[ "$ACTIVE_MOBILE_PREFIX" != "$EXPECTED_MOBILE_PREFIX" ]]; then
 fi
 echo "[PASS] Using canonical FiveAges OCS2 source: $ACTIVE_OCS2_PREFIX"
 
-for topic in /r1pro/real/odom /isaac/joint_states; do
+if [[ "$FIXED_BASE" == true ]]; then
+  topics=(/r1pro/real/fixed/joint_states)
+else
+  topics=(/r1pro/real/odom /isaac/joint_states)
+fi
+for topic in "${topics[@]}"; do
   info="$(timeout 5s ros2 topic info "$topic" 2>&1 || true)"
-  grep -Eq 'Publisher count: [1-9]' <<<"$info" || { echo "[ERROR] Start start_real_bridge.sh first; $topic has no publisher." >&2; exit 1; }
+  grep -Eq 'Publisher count: [1-9]' <<<"$info" || { echo "[ERROR] Start the matching $DIMENSION bridge first. $topic has no publisher." >&2; exit 1; }
 done
 
-TASK="$ROOT/cache/runtime/omni_mobile_humble.info"
-PROFILE="$ROOT/cache/runtime/robot.mobile.yaml"
-CPPAD="$ROOT/cache/ocs2/galaxea_r1pro_omni"
-mkdir -p "$CPPAD"
-RECOMPILE=false
-for name in dynamics_flow_map dynamics_jump_map dynamics_guard_surfaces; do
-  [[ -s "$CPPAD/$name/cppad_generated/${name}_lib.so" ]] || RECOMPILE=true
-done
-DYNAMIC_BASE_REFERENCE_ENABLED="${R1PRO_DYNAMIC_BASE_REFERENCE_ENABLED:-true}"
-"$R1PRO_WBC_ROOT/scripts/render_mobile_task.sh" \
-  "$R1PRO_WBC_ROOT/config/omni_mobile_humble.info" "$TASK" \
-  "$RECOMPILE" "$DYNAMIC_BASE_REFERENCE_ENABLED"
-if [[ "$DYNAMIC_BASE_REFERENCE_ENABLED" == true ]]; then
-  echo "[INFO] Dynamic base reference: ENABLED (default)"
+if [[ "$FIXED_BASE" == true ]]; then
+  FIXED_ROOT="$ROOT/../fiveages_r1pro_legubiao_humble_18d_three_target_wbc"
+  RUNTIME="$ROOT/cache/runtime/fixed_18d"
+  PROFILE="$RUNTIME/robot.fixed.yaml"
+  python3 "$FIXED_ROOT/scripts/render_fixed_profile.py" "$R1PRO_WBC_ROOT" "$RUNTIME" \
+    --baseline "$R1PRO_BASELINE_ROOT" --library "$ROOT/cache/ocs2/galaxea_r1pro_fixed_18d"
+  echo "[INFO] 18D fixed base. Three targets, elbow entry reference and torso workspace enabled."
 else
-  echo "[INFO] Dynamic base reference: DISABLED; BodyTarget/base command gates remain active"
+  RUNTIME="$ROOT/cache/runtime"
+  TASK="$ROOT/cache/runtime/omni_mobile_humble.info"
+  PROFILE="$ROOT/cache/runtime/robot.mobile.yaml"
+  CPPAD="$ROOT/cache/ocs2/galaxea_r1pro_omni"
+  mkdir -p "$CPPAD"
+  RECOMPILE=false
+  for name in dynamics_flow_map dynamics_jump_map dynamics_guard_surfaces; do
+    [[ -s "$CPPAD/$name/cppad_generated/${name}_lib.so" ]] || RECOMPILE=true
+  done
+  DYNAMIC_BASE_REFERENCE_ENABLED="${R1PRO_DYNAMIC_BASE_REFERENCE_ENABLED:-true}"
+  "$R1PRO_WBC_ROOT/scripts/render_mobile_task.sh" \
+    "$R1PRO_WBC_ROOT/config/omni_mobile_humble.info" "$TASK" \
+    "$RECOMPILE" "$DYNAMIC_BASE_REFERENCE_ENABLED"
+  if [[ "$DYNAMIC_BASE_REFERENCE_ENABLED" == true ]]; then
+    echo "[INFO] Dynamic base reference: ENABLED (default)"
+  else
+    echo "[INFO] Dynamic base reference: DISABLED; BodyTarget/base command gates remain active"
+  fi
+  sed -e "s|__PROJECT_ROOT__/cache/runtime/omni_mobile_humble.info|$TASK|g" \
+      -e "s|__PROJECT_ROOT__/cache/ocs2/galaxea_r1pro_omni|$CPPAD|g" \
+      -e 's|base_odom_topic: /r1pro/odom|base_odom_topic: /r1pro/real/odom|' \
+      "$R1PRO_WBC_ROOT/config/robot.mobile.yaml" >"$PROFILE"
 fi
-sed -e "s|__PROJECT_ROOT__/cache/runtime/omni_mobile_humble.info|$TASK|g" \
-    -e "s|__PROJECT_ROOT__/cache/ocs2/galaxea_r1pro_omni|$CPPAD|g" \
-    -e 's|base_odom_topic: /r1pro/odom|base_odom_topic: /r1pro/real/odom|' \
-    "$R1PRO_WBC_ROOT/config/robot.mobile.yaml" >"$PROFILE"
-export OCS2_PLANNING_URDF_DIR="$ROOT/cache/runtime/planning_urdf"
+export OCS2_PLANNING_URDF_DIR="$RUNTIME/planning_urdf"
 mkdir -p "$OCS2_PLANNING_URDF_DIR"
 
 LAUNCH_PID=""
@@ -66,8 +82,10 @@ cleanup() {
     return
   fi
   CLEANED_UP=true
-  timeout 1s ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist \
-    '{linear: {x: 0.0, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}' >/dev/null 2>&1 || true
+  if [[ "$FIXED_BASE" == false ]]; then
+    timeout 1s ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist \
+      '{linear: {x: 0.0, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}' >/dev/null 2>&1 || true
+  fi
   [[ -n "$LAUNCH_PID" ]] && kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
   if [[ -n "$LAUNCH_PID" ]]; then
     for _ in {1..20}; do
@@ -80,7 +98,9 @@ cleanup() {
   [[ -n "$WATCHDOG_PID" ]] && kill -TERM "$WATCHDOG_PID" 2>/dev/null || true
   [[ -n "$WATCHDOG_PID" ]] && wait "$WATCHDOG_PID" 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 setsid python3 -m r1pro_real_bridge.sequential_launch \
   robot:=galaxea_r1pro hardware:=isaac launch_mode:=control_only \
@@ -98,8 +118,8 @@ until timeout 5s ros2 control list_controllers 2>/dev/null | sed $'s/\033\\[[0-9
   (( SECONDS < deadline )) || { echo "[ERROR] OCS2 controller startup timed out." >&2; exit 1; }
   sleep 1
 done
-echo "[INFO] OCS2 controller is active; allowing ${R1PRO_OCS2_SETTLE_SECONDS}s for odom/DDS discovery"
+echo "[INFO] OCS2 controller is active; allowing ${R1PRO_OCS2_SETTLE_SECONDS}s for DDS discovery"
 sleep "$R1PRO_OCS2_SETTLE_SECONDS"
-echo "[PASS] Real 21D controller is loaded; FSM transitions are owned by start_real_bridge.sh"
+echo "[PASS] Real $DIMENSION controller is loaded; FSM transitions are owned by start_real_bridge.sh"
 echo "[INFO] mode2 keeps FSM=2 HOLD; mode0 target handshake will request a fresh FSM=3 session"
 wait "$LAUNCH_PID"

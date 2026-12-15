@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <ocs2_core/constraint/StateConstraint.h>
@@ -75,7 +76,7 @@ namespace ocs2::mobile_manipulator
                                  vector3_t rightNaturalReferenceInBase,
                                  ElbowDirectionParameters parameters,
                                  std::shared_ptr<ElbowDirectionReference> reference,
-                                 size_t baseYawStateIndex);
+                                 std::optional<size_t> baseYawStateIndex);
 
         ElbowDirectionConstraint* clone() const override
         {
@@ -123,6 +124,6 @@ namespace ocs2::mobile_manipulator
         vector3_t rightNaturalReferenceInBase_;
         ElbowDirectionParameters parameters_;
         std::shared_ptr<ElbowDirectionReference> reference_;
-        size_t baseYawStateIndex_;
+        std::optional<size_t> baseYawStateIndex_;
     };
 }

@@ -25,6 +25,11 @@ RESET_JOINT_POSITIONS = (
 # remain in the URDF convention.
 RIGHT_JOINT2_INDEX = 12
 
+# Keep the fixed-base hardware stream separate from the 21D/Isaac ports.
+FIXED_JOINT_STATE = "/r1pro/real/fixed/joint_states"
+FIXED_JOINT_COMMAND = "/r1pro/real/fixed/joint_command"
+UPPER_STATUS_GROUPS = ("torso", "arm_left", "arm_right")
+
 
 class JointGroup(NamedTuple):
     names: tuple[str, ...]
@@ -35,6 +40,19 @@ class JointGroup(NamedTuple):
 class FreshnessPolicy:
     state_timeout: float = 0.25
     command_timeout: float = 0.15
+    fixed_base: bool = False
+
+    @property
+    def state_names(self):
+        return ("torso", "left", "right") if self.fixed_base else ("odom", "torso", "left", "right")
+
+    @property
+    def command_names(self):
+        return ("joints",) if self.fixed_base else ("joints", "base")
+
+    def commands_after(self, stamps, since):
+        return since is not None and all(
+            stamps.get(key, -math.inf) > since for key in self.command_names)
 
 
 @dataclass(frozen=True)
@@ -778,7 +796,7 @@ def apply_body_to_base_translation(x: float, y: float, yaw: float,
 def evaluate_gate(now: float, state_stamps: Mapping[str, float],
                   command_stamps: Mapping[str, float], fsm_state: int | None,
                   motion_enabled: bool, policy: FreshnessPolicy) -> GateResult:
-    for name in ("odom", "torso", "left", "right"):
+    for name in policy.state_names:
         stamp = state_stamps.get(name)
         if stamp is None or now - stamp < 0.0 or now - stamp > policy.state_timeout:
             return GateResult("HOLD", f"stale_state:{name}")
@@ -786,7 +804,7 @@ def evaluate_gate(now: float, state_stamps: Mapping[str, float],
         return GateResult("HOLD", "motion_disabled")
     if fsm_state != 3:
         return GateResult("READY", "fsm_not_3")
-    for name in ("joints", "base"):
+    for name in policy.command_names:
         stamp = command_stamps.get(name)
         if stamp is None or now - stamp < 0.0 or now - stamp > policy.command_timeout:
             return GateResult("HOLD", f"stale_command:{name}")
