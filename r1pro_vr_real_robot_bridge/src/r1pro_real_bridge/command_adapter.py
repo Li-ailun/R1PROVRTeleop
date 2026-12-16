@@ -199,12 +199,17 @@ class RealCommandAdapter(Node):
                 break
         if self.hardware_blockage.latched and not was_latched:
             event = self.hardware_blockage.event
-            descriptions = "|".join(event.descriptions) or "BLOCKAGE_PROTECTION"
+            descriptions = "|".join(event.descriptions)
+            if not descriptions:
+                descriptions = {
+                    8192: "BOARD_OVER_TEMPERATURE",
+                    HardwareBlockageLatch.BLOCKAGE_ERROR_BIT: "BLOCKAGE_PROTECTION",
+                }.get(event.error_code, "UNSPECIFIED")
             log_message = (
                 "\033[91m[HARDWARE ERROR] PERMANENT HOLD LATCHED: "
                 f"component={event.component} joint={event.joint} "
                 f"error_code={event.error_code} description={descriptions}; "
-                "OCS2 forced to FSM=2, measured upper-body hold "
+                "OCS2 FSM=2 requested, measured upper-body hold "
                 "selected. Restart the real bridge only after inspecting and "
                 "clearing the physical/driver fault.\033[0m")
             reason = (
@@ -454,9 +459,9 @@ class RealCommandAdapter(Node):
     def request_safety_stop(self, reason, now, log_message=None, *,
                             emit_request=True, event=None):
         reason = str(reason)
+        decision = self.safety_arbiter.request_stop(reason)
         if emit_request:
             self.stop_request_pub.publish(self.string_message(reason))
-        decision = self.safety_arbiter.request_stop(reason)
         self.publish_safety_status()
         if not decision.entered_stop:
             return decision
@@ -465,19 +470,24 @@ class RealCommandAdapter(Node):
         self.vr_pose_freeze_guard.reset()
         self.publish_operator_pause(True)
         self.publish_fsm_command(2, now, force=True)
-        if hasattr(self, "safety_history"):
-            event_data = ({"reason": reason, "stamp_monotonic": float(now)}
-                          if event is None else event)
-            dump_path = self.safety_history.dump(event_data)
-            self.get_logger().fatal(
-                f"\033[91m[SAFETY STOP] Pre-fault history saved: "
-                f"{dump_path}\033[0m")
-        stop = Bool()
-        stop.data = True
-        self.ocs2_emergency_stop_pub.publish(stop)
+        # Command inhibition and supervisor shutdown must precede any file I/O.
+        self.ocs2_emergency_stop_pub.publish(Bool(data=True))
         self.publish_measured_hold(now, self.safety_arbiter.reason)
         if log_message:
             self.get_logger().fatal(log_message)
+        if hasattr(self, "safety_history"):
+            event_data = ({"reason": reason, "stamp_monotonic": float(now)}
+                          if event is None else event)
+            try:
+                dump_path = self.safety_history.dump(event_data)
+            except (OSError, TypeError, ValueError) as error:
+                self.get_logger().fatal(
+                    f"\033[91m[SAFETY STOP] Cannot save pre-fault history: "
+                    f"{error}. STOP remains latched.\033[0m")
+            else:
+                self.get_logger().fatal(
+                    f"\033[91m[SAFETY STOP] Pre-fault history saved: "
+                    f"{dump_path}\033[0m")
         return decision
 
     def pause_request_cb(self, msg):

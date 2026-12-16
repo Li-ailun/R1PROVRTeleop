@@ -82,11 +82,12 @@ cleanup() {
     return
   fi
   CLEANED_UP=true
+  # Stop MPC before the optional 21D command-line zero can block on DDS.
+  [[ -n "$LAUNCH_PID" ]] && kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
   if [[ "$FIXED_BASE" == false ]]; then
     timeout 1s ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist \
       '{linear: {x: 0.0, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}' >/dev/null 2>&1 || true
   fi
-  [[ -n "$LAUNCH_PID" ]] && kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
   if [[ -n "$LAUNCH_PID" ]]; then
     for _ in {1..20}; do
       kill -0 -- "-$LAUNCH_PID" 2>/dev/null || break

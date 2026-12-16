@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 from builtin_interfaces.msg import Time
 from geometry_msgs.msg import Twist
+from hdas_msg.msg import FeedbackStatus, FeedbackStatusDetail
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, Int32, String
@@ -94,8 +95,73 @@ def arm_fresh_session(node):
     node.publish_commands()
     assert node.ocs_rearm.blocks_commands
     node.command_cb(arm_command(0.01))
+    if not node.fixed_base:
+        node.base_cb(Twist())
     node.publish_commands()
     assert node.last_gate == ("ACTIVE", "ready")
+
+
+@pytest.mark.parametrize("fixed_base", [True, False], ids=["18d", "21d"])
+@pytest.mark.parametrize("code,description", [
+    (8192, "BOARD_OVER_TEMPERATURE"),
+    (131072, "BLOCKAGE_PROTECTION"),
+])
+def test_torso_status_stops_active_session_before_logging(make_node, fixed_base, code, description):
+    node, sub, pub = make_node(RealCommandAdapter, fixed_base=fixed_base,
+                               dry_run=False, motion_enabled=True)
+    arm_fresh_session(node)
+    receive = sub["/hdas/feedback_status_torso"]
+    status = FeedbackStatus(name_id="TORSO_ERROR", errors=[
+        FeedbackStatusDetail(name=f"w{i}") for i in range(1, 5)])
+    receive(status)
+    assert not node.safety_arbiter.stopped
+    assert node.torso_pub.publish.call_args.args[0].position[0] == 0.01
+    measured = [0.001 * i for i in range(1, 19)]
+    node.measured_cb(JointState(name=list(MODEL_JOINT_NAMES), position=measured))
+    reason = f"hardware_error:torso:w1:{code}:{description}"
+
+    def verify_stop_before_disk_io(event):
+        assert event["error_code"] == code and event["joint"] == "w1"
+        assert node.safety_arbiter.state == "STOPPED_LATCHED"
+        assert node.ocs2_emergency_stop_pub.publish.call_args.args[0].data
+        assert node.fsm_command_pub.publish.call_args.args[0].data == 2
+        assert node.operator_pause_pub.publish.call_args.args[0].data
+        assert node.last_gate == ("HOLD", reason)
+        assert node.last_sent_upper == tuple(measured)
+        if fixed_base:
+            assert "/motion_target/target_speed_chassis" not in pub
+        else:
+            assert node.base_pub.publish.call_args.args[0].twist == Twist()
+        raise OSError("simulated disk full")
+
+    node.safety_history.dump.side_effect = verify_stop_before_disk_io
+    status.errors[0].error_code = code
+    status.errors[0].error_description = [description]
+    receive(status)
+    receive(status)
+    status.errors[0].error_code = 0
+    status.errors[0].error_description = []
+    receive(status)
+    node.request_safety_resume("vr_mode_0", time.monotonic())
+    node.fsm_cb(Int32(data=3))
+    node.command_cb(arm_command(0.03))
+    node.measured_cb(arm_command(0.02))
+    node.publish_commands()
+    assert node.last_gate == ("HOLD", reason)
+    assert node.last_sent_upper == tuple(measured)
+    assert node.safety_arbiter.stopped
+    node.safety_history.dump.assert_called_once()
+    node.ocs2_emergency_stop_pub.publish.assert_called_once()
+
+
+def test_fixed_torso_fault_in_pause_does_not_assume_blockage(make_node):
+    node, sub, _ = make_node(RealCommandAdapter, fixed_base=True, dry_run=True)
+    node.request_safety_pause("vr_mode_2", time.monotonic())
+    sub["/hdas/feedback_status_torso"](FeedbackStatus(name_id="TORSO_ERROR", errors=[
+        FeedbackStatusDetail(name="w1"), FeedbackStatusDetail(name="w4", error_code=4)]))
+    assert node.safety_arbiter.stopped
+    assert node.safety_arbiter.reason == "hardware_error:torso:w4:4:UNSPECIFIED"
+    node.ocs2_emergency_stop_pub.publish.assert_called_once()
 
 
 def test_fixed_active_pause_and_stop_have_no_base_port(make_node):

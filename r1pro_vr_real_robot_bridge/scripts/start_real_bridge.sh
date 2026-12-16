@@ -12,6 +12,10 @@ python3 -c 'from hdas_msg.msg import FeedbackStatus' 2>/dev/null || {
   exit 1
 }
 lock_real_mode "$ROOT/cache/locks" real_bridge
+SAFETY_LOG_DIR="$ROOT/logs/safety"
+if [[ "$R1PRO_REAL_DRY_RUN" == true ]]; then
+  SAFETY_LOG_DIR="${R1PRO_DRY_RUN_SAFETY_LOG_DIR:-$SAFETY_LOG_DIR}"
+fi
 
 topics=(
   /hdas/feedback_torso /hdas/feedback_arm_left /hdas/feedback_arm_right
@@ -63,7 +67,7 @@ python3 -m r1pro_real_bridge.command_adapter --ros-args \
   -p ocs_rearm_settle_sec:="$R1PRO_OCS_REARM_SETTLE_SEC" \
   -p fixed_base:="$FIXED_BASE" "${command_args[@]}" \
   -p safety_history_sec:="$R1PRO_SAFETY_HISTORY_SEC" \
-  -p safety_log_dir:="$ROOT/logs/safety" & PIDS+=("$!")
+  -p safety_log_dir:="$SAFETY_LOG_DIR" & PIDS+=("$!")
 python3 -m r1pro_real_bridge.vr_target_bridge --ros-args \
   -p target_ready_delay_sec:="$R1PRO_VR_TARGET_READY_DELAY_SEC" \
   -p body_horizontal_gate_enabled:="$R1PRO_REAL_BODY_HORIZONTAL_GATE_ENABLED" \
