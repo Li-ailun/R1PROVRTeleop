@@ -102,6 +102,8 @@ Thumbs.db
 
 core
 core.*
+# Keep the OCS2 source tree and its nested CppAD core directory.
+!/fiveages_r1pro_legubiao_humble_18d_dual_target_wbc/vendor/ocs2_ros2/**/core/
 !r1pro_vr_real_robot_bridge/src/r1pro_real_bridge/core.py
 
 
@@ -293,6 +295,8 @@ orin_dump/
 /datasets/*
 !/datasets/tools/
 /datasets/tools/*
+!/datasets/tools/plot_r1pro_bag_curves.py
+!/datasets/tools/plot_r1pro_bag_topics.py
 !/datasets/tools/plot_r1pro_bag_state_action_html.py
 !/datasets/tools/tests/
 /datasets/tools/tests/*
